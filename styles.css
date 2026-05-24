@@ -27,7 +27,7 @@
   vertical-align: top;
   max-width: 100%;
   height: auto;
-  filter: none !important;
+  filter: none;
 }
 
 .slick-mermaid-measure-host {
@@ -145,5 +145,5 @@
   height: auto;
   transform-origin: 0 0;
   will-change: transform;
-  filter: none !important;
+  filter: none;
 }
