@@ -569,7 +569,6 @@ const themeEdges = (svg: SVGSVGElement, theme: MermaidTheme): void => {
     el.setAttribute('stroke', theme.edgeStroke);
     el.setAttribute('fill', 'none');
   });
-  themeMarkerDefs(svg, theme);
 };
 
 const themeEdgeLabels = (
@@ -980,6 +979,7 @@ const rewriteInternalStyle = (
   svg: SVGSVGElement,
   theme: MermaidTheme,
   settings: SlickMermaidSettings,
+  paletteBaseHue: number,
 ): void => {
   const neutralOverrideMarker = '/* slick-mermaid-neutral-overrides */';
   const svgScope = svg.id ? `#${svg.id}` : '';
@@ -987,7 +987,6 @@ const rewriteInternalStyle = (
     theme,
     settings.surfaceContrast,
   );
-  const paletteBaseHue = resolveChartPaletteBaseHue(theme, settings);
   const branchChipBlock = `
 ${svgScope} rect.branchLabelBkg {
   fill: ${theme.nodeFill} !important;
@@ -1149,7 +1148,7 @@ ${svgScope} text.noteText {
     }
 
     if (!settings.neutralizeAuthorStyles) {
-      node.textContent = `${replaced}${branchChipBlock}${erOverrideBlock}${classMarkerOverrideBlock}${sequenceOverrideBlock}`;
+      node.textContent = replaced;
       return;
     }
 
@@ -1207,7 +1206,7 @@ export const applyTheme = (
   themeEdges(svg, contextualTheme);
   themeText(svg, contextualTheme);
   themeEdgeLabels(svg, contextualTheme, settings);
-  rewriteInternalStyle(svg, contextualTheme, settings);
+  rewriteInternalStyle(svg, contextualTheme, settings, paletteBaseHue);
   themeIndexedChartColors(
     svg,
     contextualTheme,
