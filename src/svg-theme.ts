@@ -21,7 +21,12 @@ const EDGE_PATH_SELECTORS = [".edgePath .path", ".flowchart-link"].join(",");
 
 const MARKER_SELECTORS = [".marker", ".marker.cross", ".arrowMarkerPath", ".arrowheadPath"].join(",");
 
-const EDGE_LABEL_BG_SELECTORS = [".edgeLabel rect", ".labelBkg", ".cluster-label rect"].join(",");
+/** Keep under `.edgeLabel` — bare `.labelBkg` exists in non-flowchart contexts. */
+const EDGE_LABEL_BG_SELECTORS = [
+  ".edgeLabel rect",
+  ".edgeLabel .labelBkg",
+  ".cluster-label rect",
+].join(",");
 const EDGE_LABEL_HTML_SELECTORS = [
   ".edgeLabel foreignObject .labelBkg",
   ".edgeLabel foreignObject span.edgeLabel",
@@ -54,6 +59,19 @@ const isSvgElement = (el: Element): el is SVGElement =>
 
 const clearInlineStyle = (el: Element): void => {
   el.removeAttribute("style");
+};
+
+/** Only remove `fill` declarations so Mermaid typography (font-size, etc.) stays intact. */
+const stripFillFromInlineStyle = (el: Element): void => {
+  const raw = el.getAttribute("style");
+  if (!raw) return;
+  const kept = raw
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .filter((decl) => !/^\s*fill\s*:/i.test(decl));
+  if (kept.length === 0) el.removeAttribute("style");
+  else el.setAttribute("style", `${kept.join("; ")};`);
 };
 
 const readNumericAttribute = (
@@ -238,7 +256,7 @@ const themeEdgeLabels = (
 
 const themeText = (svg: SVGSVGElement, theme: MermaidTheme): void => {
   svg.querySelectorAll<SVGTextElement>("text, tspan").forEach((el) => {
-    clearInlineStyle(el);
+    stripFillFromInlineStyle(el);
     el.setCssProps({ fill: theme.textColor });
     el.setAttribute("fill", theme.textColor);
   });

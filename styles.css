@@ -55,6 +55,39 @@
   filter: none;
 }
 
+/* Sequence / other native-SVG labels: typography should follow the diagram root
+ * (Mermaid sets font on #<svg-id> in its embedded stylesheet). Some themes pin
+ * a larger Markdown font onto `svg`; that can blow past boxes Mermaid sized for
+ * its defaults. `:where(...)` avoids adding specificity so fill/stroke edits in
+ * JS stay predictable. */
+.markdown-preview-view
+  :is(.mermaid, .mermaid-preview):is(
+    .slick-mermaid-rendered,
+    .slick-mermaid-host[data-slick-fs]
+  )
+  svg
+  :where(text, tspan),
+.markdown-reading-view
+  :is(.mermaid, .mermaid-preview):is(
+    .slick-mermaid-rendered,
+    .slick-mermaid-host[data-slick-fs]
+  )
+  svg
+  :where(text, tspan),
+.markdown-source-view
+  :is(.mermaid, .mermaid-preview):is(
+    .slick-mermaid-rendered,
+    .slick-mermaid-host[data-slick-fs]
+  )
+  svg
+  :where(text, tspan) {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  font-variant: inherit;
+  letter-spacing: inherit;
+}
+
 .slick-mermaid-measure-host {
   position: absolute;
   left: -10000px;
