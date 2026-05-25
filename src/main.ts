@@ -1,4 +1,4 @@
-import { Plugin } from 'obsidian';
+import { Plugin, MarkdownView } from 'obsidian';
 import { MermaidTheme, readTheme } from './theme';
 import { applyTheme, themeAllVisibleSvgs } from './svg-theme';
 import { observeSvgs } from './observer';
@@ -35,9 +35,9 @@ export default class SlickMermaidPlugin extends Plugin {
       }),
     );
 
-    // Hook Mermaid so future renders come out themed natively. This is the
-    // primary mechanism — we don't rely on post-render mutation to win.
-    void this.refreshMermaidPatch();
+    // Patch Mermaid before registering our renderer so every render path gets
+    // source normalization and theme variables from the first paint.
+    await this.refreshMermaidPatch();
 
     this.registerMarkdownCodeBlockProcessor('mermaid', async (source, el) => {
       await renderMermaidBlock(
@@ -76,8 +76,12 @@ export default class SlickMermaidPlugin extends Plugin {
     );
 
     this.app.workspace.onLayoutReady(() => {
+      this.refreshOpenMarkdownViews();
       this.themeContainersWithin(document.body);
-      window.setTimeout(() => this.themeContainersWithin(document.body), 250);
+      window.setTimeout(() => {
+        this.refreshOpenMarkdownViews();
+        this.themeContainersWithin(document.body);
+      }, 250);
       window.setTimeout(() => this.themeContainersWithin(document.body), 1000);
     });
   }
@@ -195,6 +199,21 @@ export default class SlickMermaidPlugin extends Plugin {
     }
 
     unpatch();
+  }
+
+  private refreshOpenMarkdownViews(): void {
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      const view = leaf.view;
+      if (!(view instanceof MarkdownView)) return;
+
+      if (view.getMode() === 'preview') {
+        view.previewMode.rerender(true);
+        return;
+      }
+
+      // Live Preview: re-run code block processors after plugin load.
+      view.setViewData(view.getViewData(), false);
+    });
   }
 
   private themeContainersWithin(root: ParentNode): void {
