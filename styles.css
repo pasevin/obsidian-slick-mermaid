@@ -20,9 +20,34 @@
 /* Don't force-scale the SVG. Chromium clips foreignObject HTML labels when an
  * ancestor SVG is CSS-scaled, even if the viewBox is unchanged. We keep the
  * intrinsic SVG dimensions and let the parent scroll horizontally for wide
- * diagrams. The fullscreen viewer is the answer for very wide diagrams. */
-.mermaid svg,
-.mermaid-preview svg {
+ * diagrams. The fullscreen viewer is the answer for very wide diagrams.
+ *
+ * Theme invert/filter rules often target broad selectors like
+ * `.theme-dark .markdown-preview-view svg`. We reset `filter` only under
+ * Obsidian view roots and only on hosts we own:
+ * — `slick-mermaid-rendered` (renderer.ts)
+ * — `slick-mermaid-host` / `data-slick-fs` (fullscreen.ts — the element that
+ *   actually wraps the diagram when main.ts post-processing targets an outer
+ *   `.mermaid` wrapper too)
+ * `:is(...)` keeps specificity high without `!important` (plugin review). */
+.markdown-preview-view
+  :is(.mermaid, .mermaid-preview):is(
+    .slick-mermaid-rendered,
+    .slick-mermaid-host[data-slick-fs]
+  )
+  svg,
+.markdown-reading-view
+  :is(.mermaid, .mermaid-preview):is(
+    .slick-mermaid-rendered,
+    .slick-mermaid-host[data-slick-fs]
+  )
+  svg,
+.markdown-source-view
+  :is(.mermaid, .mermaid-preview):is(
+    .slick-mermaid-rendered,
+    .slick-mermaid-host[data-slick-fs]
+  )
+  svg {
   display: inline-block;
   vertical-align: top;
   max-width: 100%;
@@ -135,7 +160,7 @@
   cursor: grabbing;
 }
 
-.slick-mermaid-fs-stage svg {
+.modal.slick-mermaid-fs-modal .slick-mermaid-fs-stage svg {
   position: absolute;
   top: 0;
   left: 0;
