@@ -25,32 +25,39 @@ interface RgbColor {
 }
 
 const FALLBACK: MermaidTheme = {
-  nodeFill: "#262626",
-  nodeStroke: "#363636",
-  clusterFill: "#1e1e1e",
-  clusterStroke: "#363636",
-  edgeStroke: "#9a9a9a",
-  textColor: "#dadada",
-  edgeLabelBg: "#1e1e1e",
-  canvas: "#1e1e1e",
+  nodeFill: '#262626',
+  nodeStroke: '#363636',
+  clusterFill: '#1e1e1e',
+  clusterStroke: '#363636',
+  edgeStroke: '#9a9a9a',
+  textColor: '#dadada',
+  edgeLabelBg: '#1e1e1e',
+  canvas: '#1e1e1e',
 };
 
-const readVar = (cs: CSSStyleDeclaration, name: string, fallback: string): string =>
-  cs.getPropertyValue(name).trim() || fallback;
+const readVar = (
+  cs: CSSStyleDeclaration,
+  name: string,
+  fallback: string,
+): string => cs.getPropertyValue(name).trim() || fallback;
 
 const clampColor = (value: number): number =>
   Math.max(0, Math.min(255, Math.round(value)));
 
 const parseCssColor = (color: string): RgbColor | null => {
   const trimmed = color.trim();
-  if (trimmed === "" || trimmed === "transparent") return null;
+  if (trimmed === '' || trimmed === 'transparent') return null;
 
   const hex = trimmed.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
   if (hex) {
     const value = hex[1];
-    const expanded = value.length === 3
-      ? value.split("").map((part) => part + part).join("")
-      : value;
+    const expanded =
+      value.length === 3
+        ? value
+            .split('')
+            .map((part) => part + part)
+            .join('')
+        : value;
     return {
       r: Number.parseInt(expanded.slice(0, 2), 16),
       g: Number.parseInt(expanded.slice(2, 4), 16),
@@ -90,7 +97,11 @@ const relativeLuminance = (color: RgbColor): number => {
       : ((normalized + 0.055) / 1.055) ** 2.4;
   };
 
-  return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
+  return (
+    0.2126 * channel(color.r) +
+    0.7152 * channel(color.g) +
+    0.0722 * channel(color.b)
+  );
 };
 
 const visibleBackgroundFor = (root: Element): string | null => {
@@ -101,7 +112,9 @@ const visibleBackgroundFor = (root: Element): string | null => {
     current = current.parentElement;
   }
 
-  const bodyColor = parseCssColor(getComputedStyle(document.body).backgroundColor);
+  const bodyColor = parseCssColor(
+    getComputedStyle(document.body).backgroundColor,
+  );
   return bodyColor && bodyColor.a > 0 ? toRgbString(bodyColor) : null;
 };
 
@@ -113,17 +126,71 @@ const varySurface = (surface: RgbColor, amount: number): string => {
   return toRgbString(mix(surface, target, amount));
 };
 
+/** HSL "L" (0–100) from sRGB channels — same definition as canonical HSL. */
+const hslLightnessFromRgb = (c: RgbColor): number => {
+  const r = c.r / 255;
+  const g = c.g / 255;
+  const b = c.b / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return ((max + min) / 2) * 100;
+};
+
+/** sRGB hue (0°–360°, never negative); null when Δ is negligible (neutral gray). */
+const hueDegreesFromRgb = (c: RgbColor): number | null => {
+  const r = c.r / 255;
+  const g = c.g / 255;
+  const b = c.b / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  if (delta < 1e-4) return null;
+
+  let h = 0;
+  if (max === r) {
+    const k = ((((g - b) / delta) % 6) + 6) % 6;
+    h = 60 * k;
+  } else if (max === g) {
+    h = ((b - r) / delta + 2) * 60;
+  } else {
+    h = ((r - g) / delta + 4) * 60;
+  }
+  return ((h % 360) + 360) % 360;
+};
+
+/**
+ * Single-family hue for “monotone” git lanes: derives from muted edge / prose
+ * colors (--text-muted, --text-normal) before falling back to a cool-neutral default.
+ */
+export function gitGraphMonotoneHueDegrees(theme: MermaidTheme): number {
+  for (const css of [theme.edgeStroke, theme.textColor, theme.nodeStroke]) {
+    const rgb = parseCssColor(css);
+    if (!rgb) continue;
+    const h = hueDegreesFromRgb(rgb);
+    if (h !== null) return h;
+  }
+  return 218;
+}
+
 export function readTheme(): MermaidTheme {
   const cs = getComputedStyle(document.body);
   return {
-    nodeFill: readVar(cs, "--background-secondary", FALLBACK.nodeFill),
-    nodeStroke: readVar(cs, "--background-modifier-border", FALLBACK.nodeStroke),
-    clusterFill: readVar(cs, "--background-primary", FALLBACK.clusterFill),
-    clusterStroke: readVar(cs, "--background-modifier-border", FALLBACK.clusterStroke),
-    edgeStroke: readVar(cs, "--text-muted", FALLBACK.edgeStroke),
-    textColor: readVar(cs, "--text-normal", FALLBACK.textColor),
-    edgeLabelBg: readVar(cs, "--background-primary", FALLBACK.edgeLabelBg),
-    canvas: readVar(cs, "--background-primary", FALLBACK.canvas),
+    nodeFill: readVar(cs, '--background-secondary', FALLBACK.nodeFill),
+    nodeStroke: readVar(
+      cs,
+      '--background-modifier-border',
+      FALLBACK.nodeStroke,
+    ),
+    clusterFill: readVar(cs, '--background-primary', FALLBACK.clusterFill),
+    clusterStroke: readVar(
+      cs,
+      '--background-modifier-border',
+      FALLBACK.clusterStroke,
+    ),
+    edgeStroke: readVar(cs, '--text-muted', FALLBACK.edgeStroke),
+    textColor: readVar(cs, '--text-normal', FALLBACK.textColor),
+    edgeLabelBg: readVar(cs, '--background-primary', FALLBACK.edgeLabelBg),
+    canvas: readVar(cs, '--background-primary', FALLBACK.canvas),
   };
 }
 
@@ -147,4 +214,38 @@ export function contextualizeTheme(
     nodeStroke: varySurface(surface, 0.14 * factor),
     clusterStroke: varySurface(surface, 0.11 * factor),
   };
+}
+
+/**
+ * Mermaid git graphs emit `hsl(H, S, 0%)` for commits/arrows/chips — black on dark
+ * notes. Replace that lightness with values derived like the rest of Slick theming:
+ * contextual `canvas` luminance ({@link contextualizeTheme}), muted edge semantics
+ * from `edgeStroke` (`--text-muted`), and `surfaceContrast` damping (same 50%–150%
+ * factor as surface variation).
+ */
+export function gitGraphGeometryLightnessPct(
+  theme: MermaidTheme,
+  contrastPercent: number,
+): number {
+  const surface =
+    parseCssColor(theme.canvas) ?? parseCssColor(theme.clusterFill);
+  if (!surface) return 56;
+
+  const lum = relativeLuminance(surface);
+  const factor = Math.min(1.5, Math.max(0.5, contrastPercent / 100));
+
+  const edgeRgb = parseCssColor(theme.edgeStroke);
+  const edgeL = edgeRgb ? hslLightnessFromRgb(edgeRgb) : lum < 0.5 ? 64 : 34;
+
+  const darkNote = lum < 0.5;
+  const boost = 18 * factor;
+
+  if (darkNote) {
+    const lift = edgeL + boost * (0.55 - Math.min(0.55, lum));
+    // Cap so branch hues stay saturated; too-high L mashed everything into mush.
+    return Math.round(Math.min(66, Math.max(44, lift)));
+  }
+
+  const sink = edgeL - boost * (Math.max(0.46, lum) - 0.46);
+  return Math.round(Math.min(50, Math.max(20, sink)));
 }

@@ -42,6 +42,15 @@ Once accepted into the Obsidian Community Plugins directory:
 2. Run `npm install && npm run build`.
 3. Copy `main.js`, `manifest.json`, and `styles.css` into `<vault>/.obsidian/plugins/slick-mermaid/`.
 
+**Tip:** Most diagram behavior lives in **`main.js`**. After syncing, reload Slick Mermaid (or reload Obsidian) so changes aren’t mistaken for CSS-only tweaks.
+
+Repeatable sync:
+
+```bash
+export SLICK_MERMAID_VAULT=/path/to/your/VaultFolder
+npm run vault:sync
+```
+
 Done. All Mermaid diagrams in the vault will use the new theme.
 
 ---
@@ -60,7 +69,7 @@ Done. All Mermaid diagrams in the vault will use the new theme.
 
 Settings are grouped in the plugin tab (use **Reset to defaults** to restore factory settings):
 
-- **Appearance**: container corner radius and surface contrast vs. the note background.
+- **Appearance**: container corner radius, surface contrast vs. the note background, **Git graph lane style** (default: monotone shades from the theme vs. rainbow-like chromatic lanes), **Git graph branch variation** (how boldly branch colors differ), and **Git graph contrast** (optional extra boost like surface contrast—50–150%).
 - **Edge labels**: padding and corner radius for connector label pills.
 - **Diagram chrome**: expand button visibility (hover vs always) and whether double-clicking the inline diagram opens fullscreen.
 - **Compatibility**: toggles for flowchart label quoting, `\n` → line breaks in labels, and neutralizing author `style` / `classDef` colors.
@@ -89,6 +98,7 @@ Settings are grouped in the plugin tab (use **Reset to defaults** to restore fac
 ## Compatibility
 
 Tested with:
+
 - Multiple light and dark Obsidian themes
 - Obsidian 1.x
 
