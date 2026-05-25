@@ -58,14 +58,23 @@ const CLUSTER_SELECTORS = [
   '.cluster path',
 ].join(',');
 
-const EDGE_PATH_SELECTORS = ['.edgePath .path', '.flowchart-link'].join(',');
+const EDGE_PATH_SELECTORS = [
+  '.edgePath .path',
+  '.flowchart-link',
+  '.edgePaths path.relation',
+  'path.relation',
+  'path.transition',
+].join(',');
 
-const MARKER_SELECTORS = [
+const MARKER_SHAPE_SELECTORS = [
   '.marker',
   '.marker.cross',
   '.arrowMarkerPath',
   '.arrowheadPath',
 ].join(',');
+
+/** Class / state diagrams put fill+stroke on `<marker>` itself, not child paths. */
+const MARKER_DEF_SELECTORS = 'defs marker, marker';
 
 /** Keep under `.edgeLabel` — bare `.labelBkg` exists in non-flowchart contexts. */
 const EDGE_LABEL_BG_SELECTORS = [
@@ -470,6 +479,51 @@ const themeSequenceDiagram = (
   });
 };
 
+const markerFillForClasses = (
+  classList: DOMTokenList,
+  theme: MermaidTheme,
+): string => {
+  if (
+    classList.contains('aggregation') ||
+    classList.contains('extension') ||
+    classList.contains('lollipop')
+  ) {
+    return 'none';
+  }
+  return theme.edgeStroke;
+};
+
+/** Mermaid class diagrams bake #a0a9b9 onto `<marker>` — beats non-!important CSS. */
+const themeMarkerDefs = (svg: SVGSVGElement, theme: MermaidTheme): void => {
+  svg.querySelectorAll(MARKER_SHAPE_SELECTORS).forEach((el) => {
+    if (el.tagName.toLowerCase() === 'marker') return;
+    setSvgFill(el, theme.edgeStroke);
+    setSvgStroke(el, theme.edgeStroke);
+  });
+
+  svg.querySelectorAll(MARKER_DEF_SELECTORS).forEach((el) => {
+    if (!isSvgElement(el)) return;
+
+    const fill = markerFillForClasses(el.classList, theme);
+    const stroke = theme.edgeStroke;
+
+    clearInlineStyle(el);
+    el.setAttribute('fill', fill);
+    el.setAttribute('stroke', stroke);
+    el.setCssProps({ fill, stroke });
+
+    el.querySelectorAll('path, circle, polygon, line, polyline').forEach(
+      (shape) => {
+        if (!isSvgElement(shape)) return;
+        clearInlineStyle(shape);
+        shape.setAttribute('fill', fill);
+        shape.setAttribute('stroke', stroke);
+        shape.setCssProps({ fill, stroke });
+      },
+    );
+  });
+};
+
 const themeEdges = (svg: SVGSVGElement, theme: MermaidTheme): void => {
   svg.querySelectorAll(EDGE_PATH_SELECTORS).forEach((el) => {
     if (!isSvgElement(el)) return;
@@ -481,10 +535,7 @@ const themeEdges = (svg: SVGSVGElement, theme: MermaidTheme): void => {
     el.setAttribute('stroke', theme.edgeStroke);
     el.setAttribute('fill', 'none');
   });
-  svg.querySelectorAll(MARKER_SELECTORS).forEach((el) => {
-    setSvgFill(el, theme.edgeStroke);
-    setSvgStroke(el, theme.edgeStroke);
-  });
+  themeMarkerDefs(svg, theme);
 };
 
 const themeEdgeLabels = (
@@ -909,6 +960,33 @@ ${svgScope} rect.branchLabelBkg {
   stroke: ${theme.nodeStroke} !important;
 }`;
   const isSequence = svg.getAttribute('aria-roledescription') === 'sequence';
+  const isClassDiagram = svg.getAttribute('aria-roledescription') === 'class';
+  const classMarkerOverrideBlock = isClassDiagram
+    ? `
+${svgScope} defs marker,
+${svgScope} defs marker path {
+  stroke: ${theme.edgeStroke} !important;
+}
+${svgScope} defs marker.aggregation,
+${svgScope} defs marker.extension,
+${svgScope} defs marker.lollipop,
+${svgScope} defs marker.aggregation path,
+${svgScope} defs marker.extension path,
+${svgScope} defs marker.lollipop circle {
+  fill: none !important;
+}
+${svgScope} defs marker.composition,
+${svgScope} defs marker.dependency,
+${svgScope} defs marker.composition path,
+${svgScope} defs marker.dependency path {
+  fill: ${theme.edgeStroke} !important;
+  stroke: ${theme.edgeStroke} !important;
+}
+${svgScope} path.relation {
+  stroke: ${theme.edgeStroke} !important;
+}
+`
+    : '';
   const sequenceOverrideBlock = isSequence
     ? `
 ${svgScope} rect.actor,
@@ -951,7 +1029,8 @@ ${svgScope} text.noteText {
       .replace(/rgba\(232,\s*232,\s*232,?\s*[\d.]*\s*\)/gi, theme.edgeLabelBg)
       .replace(/#333333/gi, theme.edgeStroke)
       .replace(/#333(?![0-9a-f])/gi, theme.textColor)
-      .replace(/#552222/gi, theme.edgeStroke);
+      .replace(/#552222/gi, theme.edgeStroke)
+      .replace(/#a0a9b9/gi, theme.edgeStroke);
 
     if (isGitGraph) {
       let hueSeed: number;
@@ -1003,7 +1082,7 @@ ${svgScope} text.noteText {
     }
 
     if (!settings.neutralizeAuthorStyles) {
-      node.textContent = `${replaced}${branchChipBlock}${sequenceOverrideBlock}`;
+      node.textContent = `${replaced}${branchChipBlock}${classMarkerOverrideBlock}${sequenceOverrideBlock}`;
       return;
     }
 
@@ -1034,7 +1113,7 @@ ${svgScope} foreignObject * {
   fill: ${theme.textColor} !important;
   color: ${theme.textColor} !important;
 }
-${branchChipBlock}${sequenceOverrideBlock}
+${branchChipBlock}${classMarkerOverrideBlock}${sequenceOverrideBlock}
 `;
   });
 };
@@ -1071,6 +1150,7 @@ export const applyTheme = (
   );
   themeIndexedChartContrastText(svg, contextualTheme);
   themeSequenceDiagram(svg, contextualTheme);
+  themeMarkerDefs(svg, contextualTheme);
   svg.setAttribute(THEMED_FLAG, 'true');
   return svg;
 };
