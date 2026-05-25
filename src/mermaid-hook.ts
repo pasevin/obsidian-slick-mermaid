@@ -58,6 +58,18 @@ const buildThemeVariables = (theme: MermaidTheme): Record<string, string> => ({
   attributeBackgroundColorEven: theme.clusterFill,
   attributeBorderColor: theme.nodeStroke,
   relationshipColor: theme.edgeStroke,
+  // Sequence diagrams — inline actor rects ignore generic node rules without these
+  actorBkg: theme.nodeFill,
+  actorBorder: theme.nodeStroke,
+  actorTextColor: theme.textColor,
+  actorLineColor: theme.edgeStroke,
+  signalColor: theme.textColor,
+  signalTextColor: theme.textColor,
+  labelBoxBkgColor: theme.nodeFill,
+  labelBoxBorderColor: theme.nodeStroke,
+  loopTextColor: theme.textColor,
+  activationBkgColor: theme.nodeFill,
+  activationBorderColor: theme.nodeStroke,
 });
 
 const buildConfig = (theme: MermaidTheme): Record<string, unknown> => ({

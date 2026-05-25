@@ -340,7 +340,7 @@ export class SlickMermaidSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName('Rounded corners')
       .setDesc(
-        'Softens sharp corners on diagram boxes, groups, and database-style tables.',
+        'Softens sharp corners on flowchart nodes, class diagrams, sequence participants, and ER entity boxes. ER inner cells stay square.',
       )
       .addToggle((toggle) => {
         toggle.setValue(settings.nodeRadiusEnabled).onChange(async (value) => {

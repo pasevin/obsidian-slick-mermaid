@@ -22,6 +22,10 @@ const GIT_GRAPH_HUE_SEED_ATTR = 'data-slick-git-hue-seed';
 const CHART_HUE_SEED_ATTR = 'data-slick-chart-hue-seed';
 const ORIGINAL_RX_ATTR = 'data-slick-original-rx';
 const ORIGINAL_RY_ATTR = 'data-slick-original-ry';
+const ORIGINAL_PATH_D_ATTR = 'data-slick-original-path-d';
+const ER_ENTITY_CLIP_ATTR = 'data-slick-er-clip-id';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const SHAPE_SELECTORS = [
   '.node rect',
@@ -31,6 +35,21 @@ const SHAPE_SELECTORS = [
   '.node path',
   '.basic.label-container',
   '.label-container',
+].join(',');
+
+const SEQUENCE_SURFACE_SELECTORS = [
+  'rect.actor',
+  'rect.labelBox',
+  'rect.note',
+  'rect.activation0',
+  'rect.activation1',
+  'rect.activation2',
+].join(',');
+
+const SEQUENCE_LINE_SELECTORS = [
+  'line.actor-line',
+  'line.messageLine0',
+  'line.messageLine1',
 ].join(',');
 
 const CLUSTER_SELECTORS = [
@@ -71,14 +90,25 @@ const ER_ATTRIBUTE_ODD_SELECTORS = ['.er.attributeBoxOdd'].join(',');
 
 const ER_ATTRIBUTE_EVEN_SELECTORS = ['.er.attributeBoxEven'].join(',');
 
-const CONTAINER_RADIUS_SELECTORS = [
+const RECT_RADIUS_SELECTORS = [
   '.node rect',
-  '.node .basic.label-container',
-  '.node .label-container',
   '.cluster rect',
   '.er.entityBox',
+  'g.classGroup rect',
+  'rect.actor',
+  'rect.labelBox',
+  'rect.note',
+].join(',');
+
+const ER_ATTRIBUTE_CELL_SELECTORS = [
   '.er.attributeBoxOdd',
   '.er.attributeBoxEven',
+].join(',');
+
+/** Class / state boxes drawn as paths inside Mermaid's label-container groups. */
+const LABEL_CONTAINER_RADIUS_SELECTORS = [
+  '.node g.basic.label-container',
+  '.node g.label-container',
 ].join(',');
 
 const isSvgElement = (el: Element): el is SVGElement =>
@@ -150,11 +180,219 @@ const restoreRadiusAttribute = (
   el.setAttribute(targetAttribute, originalValue);
 };
 
+const parseAxisAlignedRectPath = (
+  d: string,
+): { x: number; y: number; w: number; h: number } | null => {
+  const normalized = d.trim().replace(/,/g, ' ');
+  const match =
+    /^M\s*(-?[\d.]+)\s+(-?[\d.]+)\s+L\s*(-?[\d.]+)\s+(-?[\d.]+)\s+L\s*(-?[\d.]+)\s+(-?[\d.]+)\s+L\s*(-?[\d.]+)\s+(-?[\d.]+)/i.exec(
+      normalized,
+    );
+  if (!match) return null;
+
+  const coords = match.slice(1, 9).map(Number);
+  const xs = [coords[0], coords[2], coords[4], coords[6]];
+  const ys = [coords[1], coords[3], coords[5], coords[7]];
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  const w = Math.max(...xs) - x;
+  const h = Math.max(...ys) - y;
+  if (w <= 0 || h <= 0) return null;
+  return { x, y, w, h };
+};
+
+const buildRoundedRectPathD = (
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+): string => {
+  const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+  const right = x + w;
+  const bottom = y + h;
+  if (r === 0) {
+    return `M ${x} ${y} L ${right} ${y} L ${right} ${bottom} L ${x} ${bottom} Z`;
+  }
+
+  return [
+    `M ${x + r},${y}`,
+    `H ${right - r}`,
+    `A ${r},${r} 0 0 1 ${right},${y + r}`,
+    `V ${bottom - r}`,
+    `A ${r},${r} 0 0 1 ${right - r},${bottom}`,
+    `H ${x + r}`,
+    `A ${r},${r} 0 0 1 ${x},${bottom - r}`,
+    `V ${y + r}`,
+    `A ${r},${r} 0 0 1 ${x + r},${y}`,
+    'Z',
+  ].join(' ');
+};
+
+const rememberOriginalPathD = (path: SVGPathElement): void => {
+  if (!path.hasAttribute(ORIGINAL_PATH_D_ATTR)) {
+    path.setAttribute(ORIGINAL_PATH_D_ATTR, path.getAttribute('d') ?? '');
+  }
+};
+
+const resolveLabelContainerRect = (
+  group: SVGGElement,
+): { x: number; y: number; w: number; h: number } | null => {
+  const paths = group.querySelectorAll(':scope > path');
+  for (const path of Array.from(paths)) {
+    const parsed = parseAxisAlignedRectPath(path.getAttribute('d') ?? '');
+    if (parsed) return parsed;
+  }
+
+  const first = paths[0];
+  if (first instanceof SVGPathElement) {
+    const bbox = first.getBBox();
+    if (bbox.width > 0 && bbox.height > 0) {
+      return { x: bbox.x, y: bbox.y, w: bbox.width, h: bbox.height };
+    }
+  }
+
+  return null;
+};
+
+const setLabelContainerRadius = (
+  group: SVGGElement,
+  settings: SlickMermaidSettings,
+): void => {
+  const paths = Array.from(
+    group.querySelectorAll<SVGPathElement>(':scope > path'),
+  );
+  if (paths.length === 0) return;
+
+  paths.forEach(rememberOriginalPathD);
+
+  if (!settings.nodeRadiusEnabled) {
+    paths.forEach((path) => {
+      const original = path.getAttribute(ORIGINAL_PATH_D_ATTR);
+      if (original !== null) path.setAttribute('d', original);
+    });
+    return;
+  }
+
+  const rect = resolveLabelContainerRect(group);
+  if (!rect) return;
+
+  const rounded = buildRoundedRectPathD(
+    rect.x,
+    rect.y,
+    rect.w,
+    rect.h,
+    settings.nodeRadius,
+  );
+  paths.forEach((path) => path.setAttribute('d', rounded));
+};
+
+/** ER attribute rows/columns stay square — only the outer entity box is rounded. */
+const setErAttributeCellRadius = (
+  svg: SVGSVGElement,
+  settings: SlickMermaidSettings,
+): void => {
+  svg
+    .querySelectorAll<SVGElement>(ER_ATTRIBUTE_CELL_SELECTORS)
+    .forEach((el) => {
+      if (!(el instanceof SVGRectElement)) return;
+
+      rememberOriginalRadius(el);
+
+      if (!settings.nodeRadiusEnabled) {
+        restoreRadiusAttribute(el, ORIGINAL_RX_ATTR, 'rx');
+        restoreRadiusAttribute(el, ORIGINAL_RY_ATTR, 'ry');
+        return;
+      }
+
+      el.setAttribute('rx', '0');
+      el.setAttribute('ry', '0');
+    });
+};
+
+const ensureSvgDefs = (svg: SVGSVGElement): SVGDefsElement => {
+  let defs = svg.querySelector('defs');
+  if (defs instanceof SVGDefsElement) return defs;
+
+  defs = document.createElementNS(SVG_NS, 'defs');
+  svg.insertBefore(defs, svg.firstChild);
+  return defs;
+};
+
+const removeErEntityClip = (svg: SVGSVGElement, group: SVGGElement): void => {
+  const clipId = group.getAttribute(ER_ENTITY_CLIP_ATTR);
+  group.removeAttribute('clip-path');
+  if (!clipId) return;
+
+  const defs = svg.querySelector('defs');
+  defs?.querySelector(`#${clipId}`)?.remove();
+  group.removeAttribute(ER_ENTITY_CLIP_ATTR);
+};
+
+/** Attribute cells paint over the entity rect — clip the group to its rounded bounds. */
+const applyErEntityClipPaths = (
+  svg: SVGSVGElement,
+  settings: SlickMermaidSettings,
+): void => {
+  const svgPrefix = svg.id ? `${svg.id}-` : '';
+
+  svg
+    .querySelectorAll<SVGRectElement>('rect.er.entityBox')
+    .forEach((entityBox) => {
+      const group = entityBox.parentElement;
+      if (!(group instanceof SVGGElement)) return;
+
+      if (!settings.nodeRadiusEnabled) {
+        removeErEntityClip(svg, group);
+        return;
+      }
+
+      const x = readNumericAttribute(entityBox, 'x', 0);
+      const y = readNumericAttribute(entityBox, 'y', 0);
+      const width = readNumericAttribute(entityBox, 'width', 0);
+      const height = readNumericAttribute(entityBox, 'height', 0);
+      if (width <= 0 || height <= 0) return;
+
+      const radius = Math.min(settings.nodeRadius, width / 2, height / 2);
+      const clipId = `${svgPrefix}er-clip-${group.id}`.replace(
+        /[^a-zA-Z0-9_-]/g,
+        '_',
+      );
+      const priorClipId = group.getAttribute(ER_ENTITY_CLIP_ATTR);
+      const defs = ensureSvgDefs(svg);
+
+      if (priorClipId && priorClipId !== clipId) {
+        defs.querySelector(`#${priorClipId}`)?.remove();
+      }
+
+      let clipPath = defs.querySelector<SVGClipPathElement>(`#${clipId}`);
+      if (!clipPath) {
+        clipPath = document.createElementNS(SVG_NS, 'clipPath');
+        clipPath.id = clipId;
+        clipPath.appendChild(document.createElementNS(SVG_NS, 'rect'));
+        defs.appendChild(clipPath);
+      }
+
+      const clipRect = clipPath.querySelector('rect');
+      if (clipRect) {
+        clipRect.setAttribute('x', String(x));
+        clipRect.setAttribute('y', String(y));
+        clipRect.setAttribute('width', String(width));
+        clipRect.setAttribute('height', String(height));
+        clipRect.setAttribute('rx', String(radius));
+        clipRect.setAttribute('ry', String(radius));
+      }
+
+      group.setAttribute('clip-path', `url(#${clipId})`);
+      group.setAttribute(ER_ENTITY_CLIP_ATTR, clipId);
+    });
+};
+
 const setContainerRadius = (
   svg: SVGSVGElement,
   settings: SlickMermaidSettings,
 ): void => {
-  svg.querySelectorAll<SVGElement>(CONTAINER_RADIUS_SELECTORS).forEach((el) => {
+  svg.querySelectorAll<SVGElement>(RECT_RADIUS_SELECTORS).forEach((el) => {
     if (!(el instanceof SVGRectElement)) return;
 
     rememberOriginalRadius(el);
@@ -168,6 +406,15 @@ const setContainerRadius = (
     el.setAttribute('rx', String(settings.nodeRadius));
     el.setAttribute('ry', String(settings.nodeRadius));
   });
+
+  svg
+    .querySelectorAll<SVGGElement>(LABEL_CONTAINER_RADIUS_SELECTORS)
+    .forEach((group) => {
+      setLabelContainerRadius(group, settings);
+    });
+
+  setErAttributeCellRadius(svg, settings);
+  applyErEntityClipPaths(svg, settings);
 };
 
 const themeShapes = (svg: SVGSVGElement, theme: MermaidTheme): void => {
@@ -196,6 +443,30 @@ const themeErTables = (svg: SVGSVGElement, theme: MermaidTheme): void => {
   svg.querySelectorAll(ER_ATTRIBUTE_EVEN_SELECTORS).forEach((el) => {
     setSvgFill(el, theme.clusterFill);
     setSvgStroke(el, theme.nodeStroke, '1');
+  });
+};
+
+/** Sequence actors ship with inline #eaeaea fills that beat stylesheet rules. */
+const themeSequenceDiagram = (
+  svg: SVGSVGElement,
+  theme: MermaidTheme,
+): void => {
+  if (svg.getAttribute('aria-roledescription') !== 'sequence') return;
+
+  svg.querySelectorAll(SEQUENCE_SURFACE_SELECTORS).forEach((el) => {
+    setSvgFill(el, theme.nodeFill);
+    setSvgStroke(el, theme.nodeStroke, '1');
+  });
+
+  svg.querySelectorAll(SEQUENCE_LINE_SELECTORS).forEach((el) => {
+    if (!isSvgElement(el)) return;
+    clearInlineStyle(el);
+    const stroke = el.classList.contains('actor-line')
+      ? theme.edgeStroke
+      : theme.textColor;
+    el.setCssProps({ stroke, fill: 'none' });
+    el.setAttribute('stroke', stroke);
+    el.setAttribute('fill', 'none');
   });
 };
 
@@ -637,6 +908,32 @@ ${svgScope} rect.branchLabelBkg {
   fill: ${theme.nodeFill} !important;
   stroke: ${theme.nodeStroke} !important;
 }`;
+  const isSequence = svg.getAttribute('aria-roledescription') === 'sequence';
+  const sequenceOverrideBlock = isSequence
+    ? `
+${svgScope} rect.actor,
+${svgScope} rect.labelBox,
+${svgScope} rect.note,
+${svgScope} rect.activation0,
+${svgScope} rect.activation1,
+${svgScope} rect.activation2 {
+  fill: ${theme.nodeFill} !important;
+  stroke: ${theme.nodeStroke} !important;
+}
+${svgScope} line.actor-line {
+  stroke: ${theme.edgeStroke} !important;
+}
+${svgScope} line.messageLine0,
+${svgScope} line.messageLine1 {
+  stroke: ${theme.textColor} !important;
+}
+${svgScope} text.messageText,
+${svgScope} text.loopText,
+${svgScope} text.noteText {
+  fill: ${theme.textColor} !important;
+}
+`
+    : '';
   const styleNodes = svg.querySelectorAll('style');
   const isGitGraph = svg.getAttribute('aria-roledescription') === 'gitGraph';
 
@@ -645,7 +942,10 @@ ${svgScope} rect.branchLabelBkg {
 
     let replaced = original
       .replace(/#ECECFF/gi, theme.nodeFill)
+      .replace(/#eaeaea/gi, theme.nodeFill)
       .replace(/#9370DB/gi, theme.nodeStroke)
+      .replace(/#666666/gi, theme.nodeStroke)
+      .replace(/#666(?![0-9a-f])/gi, theme.nodeStroke)
       .replace(/#ffffde/gi, theme.clusterFill)
       .replace(/#aaaa33/gi, theme.clusterStroke)
       .replace(/rgba\(232,\s*232,\s*232,?\s*[\d.]*\s*\)/gi, theme.edgeLabelBg)
@@ -703,7 +1003,7 @@ ${svgScope} rect.branchLabelBkg {
     }
 
     if (!settings.neutralizeAuthorStyles) {
-      node.textContent = `${replaced}${branchChipBlock}`;
+      node.textContent = `${replaced}${branchChipBlock}${sequenceOverrideBlock}`;
       return;
     }
 
@@ -734,7 +1034,7 @@ ${svgScope} foreignObject * {
   fill: ${theme.textColor} !important;
   color: ${theme.textColor} !important;
 }
-${branchChipBlock}
+${branchChipBlock}${sequenceOverrideBlock}
 `;
   });
 };
@@ -770,6 +1070,7 @@ export const applyTheme = (
     paletteBaseHue,
   );
   themeIndexedChartContrastText(svg, contextualTheme);
+  themeSequenceDiagram(svg, contextualTheme);
   svg.setAttribute(THEMED_FLAG, 'true');
   return svg;
 };
