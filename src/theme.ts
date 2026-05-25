@@ -435,6 +435,21 @@ export function readTheme(): MermaidTheme {
   };
 }
 
+/** Stable snapshot of resolved colors — used to detect dark/light or theme switches. */
+export function themeFingerprint(theme: MermaidTheme): string {
+  return [
+    isLightCanvas(theme) ? 'light' : 'dark',
+    theme.canvas,
+    theme.nodeFill,
+    theme.clusterFill,
+    theme.nodeStroke,
+    theme.clusterStroke,
+    theme.edgeStroke,
+    theme.textColor,
+    theme.edgeLabelBg,
+  ].join('|');
+}
+
 export function contextualizeTheme(
   theme: MermaidTheme,
   root: Element,

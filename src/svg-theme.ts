@@ -99,6 +99,15 @@ const ER_ATTRIBUTE_ODD_SELECTORS = ['.er.attributeBoxOdd'].join(',');
 
 const ER_ATTRIBUTE_EVEN_SELECTORS = ['.er.attributeBoxEven'].join(',');
 
+const ER_RELATIONSHIP_LABEL_BOX_SELECTORS = ['.er.relationshipLabelBox'].join(
+  ',',
+);
+
+const ER_RELATIONSHIP_LINE_SELECTORS = [
+  '.er.relationshipLine',
+  'path.relationshipLine',
+].join(',');
+
 const RECT_RADIUS_SELECTORS = [
   '.node rect',
   '.cluster rect',
@@ -440,7 +449,11 @@ const themeClusters = (svg: SVGSVGElement, theme: MermaidTheme): void => {
   });
 };
 
-const themeErTables = (svg: SVGSVGElement, theme: MermaidTheme): void => {
+const themeErTables = (
+  svg: SVGSVGElement,
+  theme: MermaidTheme,
+  settings: SlickMermaidSettings,
+): void => {
   svg.querySelectorAll(ER_ENTITY_SELECTORS).forEach((el) => {
     setSvgFill(el, theme.nodeFill);
     setSvgStroke(el, theme.nodeStroke, '1');
@@ -452,6 +465,27 @@ const themeErTables = (svg: SVGSVGElement, theme: MermaidTheme): void => {
   svg.querySelectorAll(ER_ATTRIBUTE_EVEN_SELECTORS).forEach((el) => {
     setSvgFill(el, theme.clusterFill);
     setSvgStroke(el, theme.nodeStroke, '1');
+  });
+
+  svg.querySelectorAll(ER_RELATIONSHIP_LABEL_BOX_SELECTORS).forEach((el) => {
+    setSvgFill(el, theme.edgeLabelBg);
+    if (isSvgElement(el)) {
+      el.setCssProps({ opacity: '1' });
+      const corner = settings.edgeLabelCornerRadius;
+      if (corner > 0 && el instanceof SVGRectElement) {
+        const radius = Math.min(corner, 6);
+        el.setAttribute('rx', String(radius));
+        el.setAttribute('ry', String(radius));
+      }
+    }
+  });
+
+  svg.querySelectorAll(ER_RELATIONSHIP_LINE_SELECTORS).forEach((el) => {
+    if (!isSvgElement(el)) return;
+    clearInlineStyle(el);
+    el.setCssProps({ stroke: theme.edgeStroke, fill: 'none' });
+    el.setAttribute('stroke', theme.edgeStroke);
+    el.setAttribute('fill', 'none');
   });
 };
 
@@ -961,6 +995,34 @@ ${svgScope} rect.branchLabelBkg {
 }`;
   const isSequence = svg.getAttribute('aria-roledescription') === 'sequence';
   const isClassDiagram = svg.getAttribute('aria-roledescription') === 'class';
+  const isErDiagram = svg.getAttribute('aria-roledescription') === 'er';
+  const erOverrideBlock = isErDiagram
+    ? `
+${svgScope} .entityBox,
+${svgScope} .attributeBoxOdd {
+  fill: ${theme.nodeFill} !important;
+  stroke: ${theme.nodeStroke} !important;
+}
+${svgScope} .attributeBoxEven {
+  fill: ${theme.clusterFill} !important;
+  stroke: ${theme.nodeStroke} !important;
+}
+${svgScope} .relationshipLabelBox,
+${svgScope} rect.relationshipLabelBox {
+  fill: ${theme.edgeLabelBg} !important;
+  background-color: ${theme.edgeLabelBg} !important;
+  opacity: 1 !important;
+}
+${svgScope} .relationshipLabel,
+${svgScope} .entityLabel,
+${svgScope} .entityTitleText {
+  fill: ${theme.textColor} !important;
+}
+${svgScope} .relationshipLine {
+  stroke: ${theme.edgeStroke} !important;
+}
+`
+    : '';
   const classMarkerOverrideBlock = isClassDiagram
     ? `
 ${svgScope} defs marker,
@@ -1030,7 +1092,12 @@ ${svgScope} text.noteText {
       .replace(/#333333/gi, theme.edgeStroke)
       .replace(/#333(?![0-9a-f])/gi, theme.textColor)
       .replace(/#552222/gi, theme.edgeStroke)
-      .replace(/#a0a9b9/gi, theme.edgeStroke);
+      .replace(/#a0a9b9/gi, theme.edgeStroke)
+      .replace(/stroke:\s*gray\b/gi, `stroke:${theme.edgeStroke}`)
+      .replace(
+        /\.relationshipLabelBox\s*\{[^}]*\}/gi,
+        `.relationshipLabelBox{fill:${theme.edgeLabelBg};opacity:1;background-color:${theme.edgeLabelBg}}`,
+      );
 
     if (isGitGraph) {
       let hueSeed: number;
@@ -1082,7 +1149,7 @@ ${svgScope} text.noteText {
     }
 
     if (!settings.neutralizeAuthorStyles) {
-      node.textContent = `${replaced}${branchChipBlock}${classMarkerOverrideBlock}${sequenceOverrideBlock}`;
+      node.textContent = `${replaced}${branchChipBlock}${erOverrideBlock}${classMarkerOverrideBlock}${sequenceOverrideBlock}`;
       return;
     }
 
@@ -1113,7 +1180,7 @@ ${svgScope} foreignObject * {
   fill: ${theme.textColor} !important;
   color: ${theme.textColor} !important;
 }
-${branchChipBlock}${classMarkerOverrideBlock}${sequenceOverrideBlock}
+${branchChipBlock}${erOverrideBlock}${classMarkerOverrideBlock}${sequenceOverrideBlock}
 `;
   });
 };
@@ -1136,7 +1203,7 @@ export const applyTheme = (
   themeShapes(svg, contextualTheme);
   setContainerRadius(svg, settings);
   themeClusters(svg, contextualTheme);
-  themeErTables(svg, contextualTheme);
+  themeErTables(svg, contextualTheme, settings);
   themeEdges(svg, contextualTheme);
   themeText(svg, contextualTheme);
   themeEdgeLabels(svg, contextualTheme, settings);

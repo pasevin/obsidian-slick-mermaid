@@ -1,5 +1,5 @@
 import { Plugin, MarkdownView } from 'obsidian';
-import { MermaidTheme, readTheme } from './theme';
+import { MermaidTheme, readTheme, themeFingerprint } from './theme';
 import { applyTheme, themeAllVisibleSvgs } from './svg-theme';
 import { observeSvgs } from './observer';
 import { mountFullscreenButton } from './fullscreen';
@@ -22,10 +22,13 @@ export default class SlickMermaidPlugin extends Plugin {
   private mermaidPatchVersion = 0;
   private themeRefreshFrame?: number;
   private themeRefreshTimers: number[] = [];
+  /** Last palette we fully re-rendered for (not just DOM re-themed). */
+  private fingerprintAtLastFullRender = '';
 
   async onload(): Promise<void> {
     await this.loadSettings();
     this.refreshTheme();
+    this.fingerprintAtLastFullRender = themeFingerprint(this.cachedTheme);
 
     this.addSettingTab(
       new SlickMermaidSettingTab(this.app, this, {
@@ -133,7 +136,7 @@ export default class SlickMermaidPlugin extends Plugin {
   private async resetSettingsToDefaults(): Promise<void> {
     this.settings = normalizeSettings(null);
     await this.saveSettings();
-    this.refreshRenderedDiagrams(true);
+    void this.forceRerenderMarkdownDiagrams();
   }
 
   private async updateSettings(
@@ -141,17 +144,49 @@ export default class SlickMermaidPlugin extends Plugin {
   ): Promise<void> {
     this.settings = normalizeSettings({ ...this.settings, ...settings });
     await this.saveSettings();
-    this.refreshRenderedDiagrams(true);
+    void this.forceRerenderMarkdownDiagrams();
   }
 
   private refreshRenderedDiagrams(repatchMermaid: boolean): void {
     this.refreshTheme();
     if (repatchMermaid) {
-      // Re-apply Mermaid config so future renders use the new theme.
       void this.refreshMermaidPatch();
     }
     themeAllVisibleSvgs(this.cachedTheme, this.settings);
     this.themeContainersWithin(document.body);
+  }
+
+  private schedulePostRenderTheming(): void {
+    [100, 400, 1000].forEach((delay) => {
+      const timer = window.setTimeout(() => {
+        this.themeRefreshTimers = this.themeRefreshTimers.filter(
+          (value) => value !== timer,
+        );
+        this.refreshTheme();
+        themeAllVisibleSvgs(this.cachedTheme, this.settings);
+        this.themeContainersWithin(document.body);
+      }, delay);
+      this.themeRefreshTimers.push(timer);
+    });
+  }
+
+  /** Re-run Mermaid on every open note so diagrams pick up new themeVariables. */
+  private async forceRerenderMarkdownDiagrams(): Promise<void> {
+    await this.refreshMermaidPatch();
+    this.refreshTheme();
+    this.fingerprintAtLastFullRender = themeFingerprint(this.cachedTheme);
+    this.refreshOpenMarkdownViews();
+    themeAllVisibleSvgs(this.cachedTheme, this.settings);
+    this.schedulePostRenderTheming();
+  }
+
+  private async attemptThemeChangeRerender(): Promise<boolean> {
+    this.refreshTheme();
+    const fingerprint = themeFingerprint(this.cachedTheme);
+    if (fingerprint === this.fingerprintAtLastFullRender) return false;
+
+    await this.forceRerenderMarkdownDiagrams();
+    return true;
   }
 
   private clearScheduledThemeRefresh(): void {
@@ -166,20 +201,25 @@ export default class SlickMermaidPlugin extends Plugin {
   private scheduleThemeRefresh(): void {
     this.clearScheduledThemeRefresh();
 
-    this.refreshRenderedDiagrams(true);
-    this.themeRefreshFrame = window.requestAnimationFrame(() => {
-      this.themeRefreshFrame = undefined;
-      this.refreshRenderedDiagrams(false);
-    });
+    void this.attemptThemeChangeRerender().then((rerendered) => {
+      if (rerendered) return;
 
-    [50, 150, 400, 1000].forEach((delay, index) => {
-      const timer = window.setTimeout(() => {
-        this.themeRefreshTimers = this.themeRefreshTimers.filter(
-          (value) => value !== timer,
-        );
-        this.refreshRenderedDiagrams(index === 3);
-      }, delay);
-      this.themeRefreshTimers.push(timer);
+      // Obsidian may apply CSS variables slightly after css-change fires.
+      [100, 250, 500].forEach((delay) => {
+        const timer = window.setTimeout(() => {
+          this.themeRefreshTimers = this.themeRefreshTimers.filter(
+            (value) => value !== timer,
+          );
+          void this.attemptThemeChangeRerender();
+        }, delay);
+        this.themeRefreshTimers.push(timer);
+      });
+
+      // Unrelated css-change — still re-theme whatever is on screen.
+      this.themeRefreshFrame = window.requestAnimationFrame(() => {
+        this.themeRefreshFrame = undefined;
+        this.refreshRenderedDiagrams(false);
+      });
     });
   }
 
