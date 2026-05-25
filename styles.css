@@ -205,3 +205,32 @@
   will-change: transform;
   filter: none;
 }
+
+/* ─── Settings tab: collapsible advanced section ─────────────────────── */
+
+.slick-mermaid-settings-details {
+  margin: 1.25em 0 0.75em;
+  border-top: 1px solid var(--background-modifier-border);
+  padding-top: 0.5em;
+}
+
+.slick-mermaid-settings-summary {
+  cursor: pointer;
+  font-weight: var(--font-semibold);
+  font-size: var(--font-ui-medium);
+  color: var(--text-normal);
+  padding: 0.35em 0;
+  list-style: none;
+}
+
+.slick-mermaid-settings-summary::-webkit-details-marker {
+  display: none;
+}
+
+.slick-mermaid-settings-details-body {
+  margin-top: 0.35em;
+}
+
+.slick-mermaid-settings-details-intro {
+  margin: 0 0 0.75em;
+}

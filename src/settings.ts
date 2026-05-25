@@ -1,4 +1,5 @@
 import { App, Plugin, PluginSettingTab, Setting } from 'obsidian';
+import { parseAnyCssColor } from './theme';
 
 export type ExpandButtonVisibility = 'on-hover' | 'always';
 
@@ -22,6 +23,12 @@ export interface SlickMermaidSettings {
   gitGraphContrast: number;
   /** Hue-based lanes vs minimalist shaded grays. */
   gitGraphLaneStyle: GitGraphLaneStyle;
+  /** When true, {@link chartPaletteBaseColor} anchors chart hues instead of the theme background. */
+  chartPaletteUseCustomBaseColor: boolean;
+  /** Base color for indexed charts (git, pie, journey) when custom base is enabled. */
+  chartPaletteBaseColor: string;
+  /** Tint flowchart / sequence / ER surfaces with the chart base hue. */
+  chartPaletteTintSurfaces: boolean;
   edgeLabelPadding: number;
   edgeLabelCornerRadius: number;
   expandButtonVisibility: ExpandButtonVisibility;
@@ -56,6 +63,9 @@ export const GIT_GRAPH_CONTRAST_MIN = 50;
 export const GIT_GRAPH_CONTRAST_MAX = 150;
 export const GIT_GRAPH_CONTRAST_STEP = 5;
 
+/** Shown in the color picker when custom base color is enabled. */
+export const DEFAULT_CHART_PALETTE_BASE_COLOR = '#5B8DEF';
+
 export const EDGE_LABEL_PADDING_MIN = 0;
 export const EDGE_LABEL_PADDING_MAX = 16;
 export const EDGE_LABEL_PADDING_STEP = 1;
@@ -71,6 +81,9 @@ export const DEFAULT_SETTINGS: SlickMermaidSettings = {
   gitGraphBranchDifferentiation: 65,
   gitGraphContrast: 100,
   gitGraphLaneStyle: 'monotone',
+  chartPaletteUseCustomBaseColor: false,
+  chartPaletteBaseColor: DEFAULT_CHART_PALETTE_BASE_COLOR,
+  chartPaletteTintSurfaces: true,
   edgeLabelPadding: 8,
   edgeLabelCornerRadius: 6,
   expandButtonVisibility: 'on-hover',
@@ -109,6 +122,23 @@ const normalizeExpandVisibility = (value: unknown): ExpandButtonVisibility => {
     default:
       return DEFAULT_SETTINGS.expandButtonVisibility;
   }
+};
+
+const rgbToHex = (r: number, g: number, b: number): string => {
+  const channel = (n: number) =>
+    Math.max(0, Math.min(255, Math.round(n)))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${channel(r)}${channel(g)}${channel(b)}`;
+};
+
+const normalizeChartPaletteBaseColor = (value: unknown): string => {
+  if (typeof value !== 'string' || !value.trim()) {
+    return DEFAULT_SETTINGS.chartPaletteBaseColor;
+  }
+  const rgb = parseAnyCssColor(value.trim());
+  if (!rgb) return DEFAULT_SETTINGS.chartPaletteBaseColor;
+  return rgbToHex(rgb.r, rgb.g, rgb.b);
 };
 
 const normalizeGitGraphLaneStyle = (value: unknown): GitGraphLaneStyle => {
@@ -158,6 +188,17 @@ export const normalizeSettings = (
       GIT_GRAPH_CONTRAST_MAX,
     ),
     gitGraphLaneStyle: normalizeGitGraphLaneStyle(value?.gitGraphLaneStyle),
+    chartPaletteUseCustomBaseColor:
+      typeof value?.chartPaletteUseCustomBaseColor === 'boolean'
+        ? value.chartPaletteUseCustomBaseColor
+        : DEFAULT_SETTINGS.chartPaletteUseCustomBaseColor,
+    chartPaletteBaseColor: normalizeChartPaletteBaseColor(
+      value?.chartPaletteBaseColor,
+    ),
+    chartPaletteTintSurfaces:
+      typeof value?.chartPaletteTintSurfaces === 'boolean'
+        ? value.chartPaletteTintSurfaces
+        : DEFAULT_SETTINGS.chartPaletteTintSurfaces,
     edgeLabelPadding: normalizeInt(
       value?.edgeLabelPadding,
       DEFAULT_SETTINGS.edgeLabelPadding,
@@ -214,6 +255,37 @@ const addSliderWithValue = (
   valueEl.addClass('setting-item-description');
 };
 
+const addSectionHeading = (containerEl: HTMLElement, name: string): void => {
+  new Setting(containerEl).setName(name).setHeading();
+};
+
+const addCollapsibleSection = (
+  containerEl: HTMLElement,
+  summary: string,
+  description: string,
+  open: boolean,
+  render: (body: HTMLElement) => void,
+): void => {
+  const details = containerEl.createEl('details', {
+    cls: 'slick-mermaid-settings-details',
+  });
+  if (open) details.open = true;
+  details.createEl('summary', {
+    text: summary,
+    cls: 'slick-mermaid-settings-summary',
+  });
+  const body = details.createDiv({
+    cls: 'slick-mermaid-settings-details-body',
+  });
+  if (description) {
+    body.createEl('p', {
+      cls: 'setting-item-description slick-mermaid-settings-details-intro',
+      text: description,
+    });
+  }
+  render(body);
+};
+
 export class SlickMermaidSettingTab extends PluginSettingTab {
   private readonly controller: SlickMermaidSettingsController;
 
@@ -232,54 +304,11 @@ export class SlickMermaidSettingTab extends PluginSettingTab {
 
     const settings = this.controller.getSettings();
 
-    containerEl.createEl('h2', { text: 'Slick Mermaid' });
-
-    new Setting(containerEl)
-      .setName('Reset to defaults')
-      .setDesc('Restore every Slick Mermaid option to its factory default.')
-      .addButton((button) => {
-        button
-          .setButtonText('Reset')
-          .setWarning()
-          .onClick(async () => {
-            await this.controller.resetSettingsToDefaults();
-            this.display();
-          });
-      });
-
-    /* ─── Appearance ─────────────────────────────────────────────────── */
-
-    containerEl.createEl('h3', { text: 'Appearance' });
-
-    new Setting(containerEl)
-      .setName('Node radius style')
-      .setDesc(
-        'Apply an opinionated corner radius to rectangular Mermaid containers.',
-      )
-      .addToggle((toggle) => {
-        toggle.setValue(settings.nodeRadiusEnabled).onChange(async (value) => {
-          await this.controller.updateSettings({ nodeRadiusEnabled: value });
-          this.display();
-        });
-      });
-
-    if (settings.nodeRadiusEnabled) {
-      addSliderWithValue(
-        new Setting(containerEl)
-          .setName('Node radius')
-          .setDesc('Corner radius for nodes, subgraphs, and ER table cells.'),
-        settings.nodeRadius,
-        { min: NODE_RADIUS_MIN, max: NODE_RADIUS_MAX, step: NODE_RADIUS_STEP },
-        (v) => `${v}px`,
-        (nodeRadius) => this.controller.updateSettings({ nodeRadius }),
-      );
-    }
-
     addSliderWithValue(
       new Setting(containerEl)
-        .setName('Surface contrast')
+        .setName('Background separation')
         .setDesc(
-          'How strongly nodes and clusters differ from the note background. Lower is flatter, higher is bolder.',
+          'How much diagram boxes stand out from the note behind them. Turn down to blend in; turn up for stronger contrast.',
         ),
       settings.surfaceContrast,
       {
@@ -292,14 +321,59 @@ export class SlickMermaidSettingTab extends PluginSettingTab {
     );
 
     new Setting(containerEl)
-      .setName('Git graph lane style')
+      .setName('Match box colors to charts')
       .setDesc(
-        'Monotone: softer look—lanes share one family of colors (light and dark shades from your theme). Chromatic: each branch leans toward a different hue, like a rainbow across the graph.',
+        'Flowcharts and similar diagrams pick up the same color tone as pie charts and git graphs. Lines and text stay neutral so labels stay readable.',
+      )
+      .addToggle((toggle) => {
+        toggle
+          .setValue(settings.chartPaletteTintSurfaces)
+          .onChange(async (value) => {
+            await this.controller.updateSettings({
+              chartPaletteTintSurfaces: value,
+            });
+          });
+      });
+
+    addSectionHeading(containerEl, 'Shapes');
+
+    new Setting(containerEl)
+      .setName('Rounded corners')
+      .setDesc(
+        'Softens sharp corners on diagram boxes, groups, and database-style tables.',
+      )
+      .addToggle((toggle) => {
+        toggle.setValue(settings.nodeRadiusEnabled).onChange(async (value) => {
+          await this.controller.updateSettings({ nodeRadiusEnabled: value });
+          this.display();
+        });
+      });
+
+    if (settings.nodeRadiusEnabled) {
+      addSliderWithValue(
+        new Setting(containerEl)
+          .setName('Corner roundness')
+          .setDesc(
+            'How round the corners are. Higher values look more pill-shaped.',
+          ),
+        settings.nodeRadius,
+        { min: NODE_RADIUS_MIN, max: NODE_RADIUS_MAX, step: NODE_RADIUS_STEP },
+        (v) => `${v}px`,
+        (nodeRadius) => this.controller.updateSettings({ nodeRadius }),
+      );
+    }
+
+    addSectionHeading(containerEl, 'Chart & diagram colors');
+
+    new Setting(containerEl)
+      .setName('Multi-part chart style')
+      .setDesc(
+        'Applies to git graphs, pie charts, journey maps, and similar diagrams with several colored parts. Shades keeps one color family; Rainbow gives each part its own hue.',
       )
       .addDropdown((dropdown) => {
         dropdown
-          .addOption('monotone', 'Monotone (shades)')
-          .addOption('chromatic', 'Chromatic (rainbow)')
+          .addOption('monotone', 'Shades (one color family)')
+          .addOption('chromatic', 'Rainbow (different hues)')
           .setValue(settings.gitGraphLaneStyle)
           .onChange(async (value) => {
             await this.controller.updateSettings({
@@ -308,11 +382,44 @@ export class SlickMermaidSettingTab extends PluginSettingTab {
           });
       });
 
+    new Setting(containerEl)
+      .setName('Choose your own base color')
+      .setDesc(
+        'When off, colors follow your note background. When on, you pick the color that sets the tone for charts and tinted diagram boxes.',
+      )
+      .addToggle((toggle) => {
+        toggle
+          .setValue(settings.chartPaletteUseCustomBaseColor)
+          .onChange(async (value) => {
+            await this.controller.updateSettings({
+              chartPaletteUseCustomBaseColor: value,
+            });
+            this.display();
+          });
+      });
+
+    if (settings.chartPaletteUseCustomBaseColor) {
+      new Setting(containerEl)
+        .setName('Base color')
+        .setDesc(
+          'Charts and tinted boxes build from this color—lighter and darker versions of the same hue.',
+        )
+        .addColorPicker((picker) => {
+          picker
+            .setValue(settings.chartPaletteBaseColor)
+            .onChange(async (value) => {
+              await this.controller.updateSettings({
+                chartPaletteBaseColor: normalizeChartPaletteBaseColor(value),
+              });
+            });
+        });
+    }
+
     addSliderWithValue(
       new Setting(containerEl)
-        .setName('Git graph branch variation')
+        .setName('Color separation between parts')
         .setDesc(
-          'How strong the color differences are between branches. Low = lanes look more alike; high = lanes stand apart more (wider lightness steps in Monotone, bigger hue and color jumps in Chromatic).',
+          'On charts with several sections (branches, slices, steps), how different each color looks from the next. Low = similar; high = easy to tell apart.',
         ),
       settings.gitGraphBranchDifferentiation,
       {
@@ -327,9 +434,9 @@ export class SlickMermaidSettingTab extends PluginSettingTab {
 
     addSliderWithValue(
       new Setting(containerEl)
-        .setName('Git graph contrast')
+        .setName('Separation strength')
         .setDesc(
-          'Fine-tunes the slider above—like a volume knob. 100% is normal; turn it down to blend branches together, or up if you still want stronger separation.',
+          'Fine-tunes the slider above. 100% is the default. Lower blends colors together; higher pushes them further apart.',
         ),
       settings.gitGraphContrast,
       {
@@ -342,14 +449,14 @@ export class SlickMermaidSettingTab extends PluginSettingTab {
         this.controller.updateSettings({ gitGraphContrast }),
     );
 
-    /* ─── Edge labels ────────────────────────────────────────────────── */
-
-    containerEl.createEl('h3', { text: 'Edge labels' });
+    addSectionHeading(containerEl, 'Connector labels');
 
     addSliderWithValue(
       new Setting(containerEl)
-        .setName('Edge label padding')
-        .setDesc('Extra space around connector label pills.'),
+        .setName('Label padding')
+        .setDesc(
+          'Extra space around text on arrows between boxes—like margin inside the label background.',
+        ),
       settings.edgeLabelPadding,
       {
         min: EDGE_LABEL_PADDING_MIN,
@@ -363,8 +470,10 @@ export class SlickMermaidSettingTab extends PluginSettingTab {
 
     addSliderWithValue(
       new Setting(containerEl)
-        .setName('Edge label corner radius')
-        .setDesc('Rounding on SVG/HTML edge label backgrounds.'),
+        .setName('Label corner roundness')
+        .setDesc(
+          'How rounded the small background behind text on connectors is.',
+        ),
       settings.edgeLabelCornerRadius,
       {
         min: EDGE_LABEL_RADIUS_MIN,
@@ -376,16 +485,16 @@ export class SlickMermaidSettingTab extends PluginSettingTab {
         this.controller.updateSettings({ edgeLabelCornerRadius }),
     );
 
-    /* ─── Diagram chrome ───────────────────────────────────────────── */
-
-    containerEl.createEl('h3', { text: 'Diagram chrome' });
+    addSectionHeading(containerEl, 'Viewing diagrams');
 
     new Setting(containerEl)
-      .setName('Expand button')
-      .setDesc('When to show the larger-view control on diagrams.')
+      .setName('Full-screen button')
+      .setDesc(
+        'Controls when the enlarge button appears on diagrams embedded in your notes.',
+      )
       .addDropdown((dropdown) => {
         dropdown
-          .addOption('on-hover', 'Show on hover / focus')
+          .addOption('on-hover', 'On hover or focus')
           .addOption('always', 'Always visible')
           .setValue(settings.expandButtonVisibility)
           .onChange(async (value) => {
@@ -404,9 +513,9 @@ export class SlickMermaidSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
-      .setName('Double-click diagram opens fullscreen')
+      .setName('Double-click to enlarge')
       .setDesc(
-        'Double-click the inline diagram (not the button) to open the viewer.',
+        'Double-click a diagram in your note to open a larger view—without using the button.',
       )
       .addToggle((toggle) => {
         toggle
@@ -418,52 +527,69 @@ export class SlickMermaidSettingTab extends PluginSettingTab {
           });
       });
 
-    /* ─── Compatibility ────────────────────────────────────────────── */
-
-    containerEl.createEl('h3', { text: 'Compatibility' });
-
-    new Setting(containerEl)
-      .setName('Normalize flowchart labels for Obsidian')
-      .setDesc(
-        "Quote square-bracket labels that contain parentheses so Obsidian's Mermaid parser accepts them.",
-      )
-      .addToggle((toggle) => {
-        toggle
-          .setValue(settings.compatNormalizeFlowchartLabels)
-          .onChange(async (value) => {
-            await this.controller.updateSettings({
-              compatNormalizeFlowchartLabels: value,
-            });
+    addCollapsibleSection(
+      containerEl,
+      'Troubleshooting & advanced',
+      'Options for diagram syntax quirks and when you want Mermaid source colors to win over the theme.',
+      false,
+      (body) => {
+        new Setting(body)
+          .setName('Fix labels with parentheses')
+          .setDesc(
+            'Some flowchart labels with (parentheses) fail in Obsidian. Turn this on to auto-fix them so the diagram renders.',
+          )
+          .addToggle((toggle) => {
+            toggle
+              .setValue(settings.compatNormalizeFlowchartLabels)
+              .onChange(async (value) => {
+                await this.controller.updateSettings({
+                  compatNormalizeFlowchartLabels: value,
+                });
+              });
           });
-      });
 
-    new Setting(containerEl)
-      .setName('Treat \\n as line breaks in labels')
-      .setDesc(
-        'Turns escaped newlines inside labels into real breaks for multiline nodes and edge labels.',
-      )
-      .addToggle((toggle) => {
-        toggle
-          .setValue(settings.compatNormalizeEscapedNewlines)
-          .onChange(async (value) => {
-            await this.controller.updateSettings({
-              compatNormalizeEscapedNewlines: value,
-            });
+        new Setting(body)
+          .setName('Multi-line labels')
+          .setDesc(
+            'Treats \\n in label text as a line break so you can stack text inside a box.',
+          )
+          .addToggle((toggle) => {
+            toggle
+              .setValue(settings.compatNormalizeEscapedNewlines)
+              .onChange(async (value) => {
+                await this.controller.updateSettings({
+                  compatNormalizeEscapedNewlines: value,
+                });
+              });
           });
-      });
+
+        new Setting(body)
+          .setName('Use colors from diagram code')
+          .setDesc(
+            'When off (default), diagrams follow your Obsidian theme. When on, custom colors written in the Mermaid block are kept—even if they clash with the theme.',
+          )
+          .addToggle((toggle) => {
+            toggle
+              .setValue(!settings.neutralizeAuthorStyles)
+              .onChange(async (value) => {
+                await this.controller.updateSettings({
+                  neutralizeAuthorStyles: !value,
+                });
+              });
+          });
+      },
+    );
 
     new Setting(containerEl)
-      .setName('Neutralize author style/class colors')
-      .setDesc(
-        'When on, style and classDef colors are overridden so the diagram matches your theme. Turn off to keep author-defined colors (less consistent theming).',
-      )
-      .addToggle((toggle) => {
-        toggle
-          .setValue(settings.neutralizeAuthorStyles)
-          .onChange(async (value) => {
-            await this.controller.updateSettings({
-              neutralizeAuthorStyles: value,
-            });
+      .setName('Reset everything')
+      .setDesc('Restore all options above to their original defaults.')
+      .addButton((button) => {
+        button
+          .setButtonText('Reset')
+          .setWarning()
+          .onClick(async () => {
+            await this.controller.resetSettingsToDefaults();
+            this.display();
           });
       });
   }

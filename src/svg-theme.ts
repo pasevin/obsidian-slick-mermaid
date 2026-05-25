@@ -1,14 +1,25 @@
 import {
   MermaidTheme,
-  contextualizeTheme,
+  contrastingTextForFill,
   gitGraphGeometryLightnessPct,
-  gitGraphMonotoneHueDegrees,
+  resolveChartPaletteBaseHue,
+  resolveDiagramTheme,
+  isLightCanvas,
 } from './theme';
 import type { GitGraphLaneStyle, SlickMermaidSettings } from './settings';
+import {
+  type ChartPaletteParams,
+  type ChartPaletteRole,
+  hueSeedFromFill,
+  paletteColorAtIndex,
+  resolvePaletteCoef,
+} from './chart-palette';
 
 const THEMED_FLAG = 'data-slick-themed';
 /** Mermaid's base hue from `.commit0` before we rewrite; keeps branch colors stable across re-themes. */
 const GIT_GRAPH_HUE_SEED_ATTR = 'data-slick-git-hue-seed';
+/** Captured once per SVG for chromatic indexed charts (pie, journey). */
+const CHART_HUE_SEED_ATTR = 'data-slick-chart-hue-seed';
 const ORIGINAL_RX_ATTR = 'data-slick-original-rx';
 const ORIGINAL_RY_ATTR = 'data-slick-original-ry';
 
@@ -296,7 +307,7 @@ const themeText = (svg: SVGSVGElement, theme: MermaidTheme): void => {
 const captureGitGraphHueSeed = (styleCss: string): number | undefined => {
   const block = /\.commit0\s*\{([^}]*)\}/i.exec(styleCss);
   if (!block?.[1]) return undefined;
-  const hsl = /\bhsl\(\s*([\d.]+)\s*,/i.exec(block[1]);
+  const hsl = /\bhsl\(\s*(-?[\d.]+)\s*,/i.exec(block[1]);
   if (!hsl?.[1]) return undefined;
   const h = Number.parseFloat(hsl[1]);
   return Number.isFinite(h) ? h : undefined;
@@ -314,66 +325,242 @@ const GIT_GRAPH_BRANCH_RULE =
 
 /** Any comma-separated `hsl(H, S%, L%)` from Mermaid (including already-resolved lightness). */
 const GIT_GRAPH_BRANCH_HSL =
-  /\bhsl\(\s*([\d.]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%\s*\)/gi;
+  /\bhsl\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)%\s*,\s*(-?[\d.]+)%\s*\)/gi;
 
-/** Golden-ratio conjugate — small micro-jitter layered on top of index-based ramp (monotone mode). */
-const GOLDEN_RATIO_CONJUGATE = 0.6180339887498949;
-
-const gitGraphMonotoneLightness = (
-  laneIndex: number,
-  baseLightness: number,
-  coef: number,
-): number => {
-  const darkGeometry = baseLightness >= 42;
-
-  const band = darkGeometry ? 34 + 34 * coef : 22 + 21 * coef;
-  const lo = Math.max(darkGeometry ? 26 : 12, Math.round(baseLightness - band));
-  const hi = Math.min(darkGeometry ? 88 : 58, Math.round(baseLightness + band));
-  const range = hi - lo;
-  if (range <= 1) {
-    return Math.round((lo + hi) / 2);
+const readElementFill = (el: Element): string | null => {
+  const inline = el.getAttribute('fill');
+  if (inline && inline !== 'none' && inline !== 'transparent') {
+    return inline;
   }
-
-  /**
-   * Lower cap ⇒ each branch index climbs the ramp faster (critical for dense git graphs).
-   * Floor keeps coef=0 usable (avoid every lane pinning to u=1).
-   */
-  const indexCap = darkGeometry
-    ? Math.max(7.5, 5 + 8.5 * coef)
-    : Math.max(6, 5 + 11 * coef);
-  const u = Math.min(1, laneIndex / indexCap);
-
-  /** Use nearly the entire [lo,hi] slab so consecutive lanes aren’t neighbouring greys. */
-  const margin = range * (darkGeometry ? 0.01 : 0.025);
-  const linear = lo + margin + u * (range - 2 * margin);
-
-  const frac = ((((laneIndex + 0.37) * GOLDEN_RATIO_CONJUGATE) % 1) + 1) % 1;
-  const jitterCap = darkGeometry ? 0.065 : 0.09;
-  const jitterMax = (darkGeometry ? 3 : 2.25) + (darkGeometry ? 8 : 5) * coef;
-  const jitter = (frac - 0.5) * Math.min(jitterMax, range * jitterCap);
-
-  let L = Math.round(linear + jitter);
-  return Math.min(hi, Math.max(lo, L));
+  const computed = getComputedStyle(el).fill;
+  if (
+    computed &&
+    computed !== 'none' &&
+    computed !== 'transparent' &&
+    computed !== 'rgba(0, 0, 0, 0)'
+  ) {
+    return computed;
+  }
+  return null;
 };
 
-/** Subtle saturation ladder over the theme hue helps separate isoluminant greys without chromatic mode. */
-const gitGraphMonotoneSaturation = (
-  coef: number,
-  laneIndex: number,
-  darkGeometry: boolean,
+const setContrastTextFill = (
+  el: SVGTextElement,
+  background: string | null,
+  theme: MermaidTheme,
+  options?: { areaFill?: boolean },
+): void => {
+  if (!background) return;
+  const color = contrastingTextForFill(background, theme, options);
+  stripFillFromInlineStyle(el);
+  el.setCssProps({ fill: color });
+  el.setAttribute('fill', color);
+};
+
+const setThemeTextFill = (el: SVGTextElement, color: string): void => {
+  stripFillFromInlineStyle(el);
+  el.setCssProps({ fill: color });
+  el.setAttribute('fill', color);
+};
+
+const themePieContrastText = (
+  svg: SVGSVGElement,
+  theme: MermaidTheme,
+): void => {
+  const slices = svg.querySelectorAll('path.pieCircle');
+  svg.querySelectorAll<SVGTextElement>('text.slice').forEach((el, index) => {
+    const slice = slices[index];
+    setContrastTextFill(el, slice ? readElementFill(slice) : null, theme, {
+      areaFill: true,
+    });
+  });
+};
+
+const themeGitGraphContrastText = (
+  svg: SVGSVGElement,
+  theme: MermaidTheme,
+): void => {
+  // Commit IDs render beside dots on the canvas, not atop the dot fill.
+  svg.querySelectorAll<SVGTextElement>('text.commit-label').forEach((el) => {
+    setThemeTextFill(el, theme.textColor);
+  });
+
+  svg
+    .querySelectorAll<SVGTextElement>(
+      '.branchLabel text, [class*="branch-label"] text',
+    )
+    .forEach((el) => {
+      setContrastTextFill(el, theme.nodeFill, theme);
+    });
+};
+
+const themeJourneyContrastText = (
+  svg: SVGSVGElement,
+  theme: MermaidTheme,
+): void => {
+  const taskRects = svg.querySelectorAll('rect.task');
+  svg.querySelectorAll<SVGTextElement>('text.task').forEach((el, index) => {
+    const rect = taskRects[index];
+    setContrastTextFill(el, rect ? readElementFill(rect) : null, theme, {
+      areaFill: true,
+    });
+  });
+
+  svg.querySelectorAll<SVGTextElement>('text.journey-section').forEach((el) => {
+    const cls = el.getAttribute('class') ?? '';
+    const match = /section-type-(\d+)/.exec(cls);
+    if (!match?.[1]) return;
+    const rect = svg.querySelector(
+      `rect.journey-section.section-type-${match[1]}`,
+    );
+    setContrastTextFill(el, rect ? readElementFill(rect) : null, theme);
+  });
+};
+
+const themeIndexedChartContrastText = (
+  svg: SVGSVGElement,
+  theme: MermaidTheme,
+): void => {
+  const role = svg.getAttribute('aria-roledescription');
+  if (role === 'pie') themePieContrastText(svg, theme);
+  if (role === 'gitGraph') themeGitGraphContrastText(svg, theme);
+  if (role === 'journey') themeJourneyContrastText(svg, theme);
+};
+
+const buildChartPaletteParams = (
+  theme: MermaidTheme,
+  baseLightness: number,
+  hueSeed: number,
+  monotoneHueDegrees: number,
+  settings: SlickMermaidSettings,
+  role: ChartPaletteRole,
+): ChartPaletteParams => ({
+  baseLightness,
+  differentiationPercent: settings.gitGraphBranchDifferentiation,
+  contrastPercent: settings.gitGraphContrast,
+  laneStyle: settings.gitGraphLaneStyle,
+  hueSeed,
+  monotoneHueDegrees,
+  lightCanvas: isLightCanvas(theme),
+  role,
+});
+
+const ensureChartHueSeed = (
+  svg: SVGSVGElement,
+  capture: () => number | undefined,
+  fallback: number,
 ): number => {
-  const floor = darkGeometry ? 4 : 2;
-  const ceil = darkGeometry ? 23 : 18;
-  const base = floor + (darkGeometry ? 9 : 6) * coef;
-  /** 5-step rib spread, scaled down when differentiation is low. */
-  const rib =
-    ((((laneIndex * 91) >>> 2) % 5) / 5) * (darkGeometry ? 7 : 4) * coef;
-  const s = base + rib;
-  return Math.min(ceil, Math.max(floor, s));
+  if (svg.hasAttribute(CHART_HUE_SEED_ATTR)) {
+    const stored = Number.parseFloat(
+      svg.getAttribute(CHART_HUE_SEED_ATTR) ?? '',
+    );
+    if (Number.isFinite(stored)) return stored;
+  }
+  const seed = capture() ?? fallback;
+  svg.setAttribute(CHART_HUE_SEED_ATTR, String(seed));
+  return seed;
+};
+
+const themePieChartColors = (
+  svg: SVGSVGElement,
+  params: ChartPaletteParams,
+): void => {
+  svg
+    .querySelectorAll<SVGPathElement>('path.pieCircle')
+    .forEach((path, index) => {
+      const color = paletteColorAtIndex(index, params);
+      setSvgFill(path, color);
+      if (isSvgElement(path)) {
+        path.setCssProps({ opacity: '1' });
+      }
+    });
+
+  svg.querySelectorAll<SVGGElement>('g.legend').forEach((legend, index) => {
+    const swatch = legend.querySelector('rect');
+    if (!swatch) return;
+    const color = paletteColorAtIndex(index, params);
+    setSvgFill(swatch, color);
+    setSvgStroke(swatch, color);
+  });
+};
+
+const recolorIndexedClassElements = (
+  svg: SVGSVGElement,
+  selector: string,
+  indexPattern: RegExp,
+  params: ChartPaletteParams,
+): void => {
+  svg.querySelectorAll(selector).forEach((el) => {
+    const cls = el.getAttribute('class') ?? '';
+    const match = indexPattern.exec(cls);
+    if (!match?.[1]) return;
+    const index = Number.parseInt(match[1], 10);
+    if (!Number.isFinite(index)) return;
+    const color = paletteColorAtIndex(index, params);
+    setSvgFill(el, color);
+    if (el instanceof SVGRectElement || el instanceof SVGCircleElement) {
+      setSvgStroke(el, color);
+    }
+  });
+};
+
+const themeJourneyChartColors = (
+  svg: SVGSVGElement,
+  params: ChartPaletteParams,
+): void => {
+  recolorIndexedClassElements(svg, 'rect.task', /task-type-(\d+)/, params);
+  recolorIndexedClassElements(
+    svg,
+    'circle[class*="actor-"]',
+    /actor-(\d+)/,
+    params,
+  );
+};
+
+const themeIndexedChartColors = (
+  svg: SVGSVGElement,
+  theme: MermaidTheme,
+  settings: SlickMermaidSettings,
+  baseLightness: number,
+  monotoneHueDegrees: number,
+): void => {
+  const role = svg.getAttribute('aria-roledescription');
+  if (role !== 'pie' && role !== 'journey') return;
+
+  const hueSeed = settings.chartPaletteUseCustomBaseColor
+    ? monotoneHueDegrees
+    : ensureChartHueSeed(
+        svg,
+        () => {
+          const firstSlice =
+            svg.querySelector<SVGPathElement>('path.pieCircle');
+          if (firstSlice) {
+            return hueSeedFromFill(firstSlice.getAttribute('fill'));
+          }
+          const firstSection = svg.querySelector<SVGRectElement>(
+            'rect.journey-section',
+          );
+          return hueSeedFromFill(firstSection?.getAttribute('fill'));
+        },
+        monotoneHueDegrees,
+      );
+
+  const params = buildChartPaletteParams(
+    theme,
+    baseLightness,
+    hueSeed,
+    monotoneHueDegrees,
+    settings,
+    role === 'pie' || role === 'journey' ? 'area' : 'geometry',
+  );
+
+  if (role === 'pie') themePieChartColors(svg, params);
+  if (role === 'journey') themeJourneyChartColors(svg, params);
 };
 
 const remapGitGraphBranchPalette = (
   css: string,
+  theme: MermaidTheme,
   baseLightness: number,
   differentiationPercent: number,
   gitGraphContrastPercent: number,
@@ -381,19 +568,20 @@ const remapGitGraphBranchPalette = (
   laneStyle: GitGraphLaneStyle,
   monotoneHueDegrees: number,
 ): string => {
-  const contrastFactor = Math.min(
-    1.5,
-    Math.max(0.5, gitGraphContrastPercent / 100),
+  const coef = resolvePaletteCoef(
+    differentiationPercent,
+    gitGraphContrastPercent,
   );
-  const coef = Math.min(
-    1,
-    Math.max(0, (differentiationPercent / 100) * contrastFactor),
-  );
-  // Mermaid often uses the SAME hue for every .commitN; L/S jitter alone stays invisible.
-  const maxLtDelta = 5 + 12 * coef;
-  const satSpread = 10 * coef;
-  /** Extra degrees between branch indices 0→1→2… scaled by coef (hue is what humans read first). */
-  const hueStepPerBranch = 26 + 50 * coef;
+  const params: ChartPaletteParams = {
+    baseLightness,
+    differentiationPercent,
+    contrastPercent: gitGraphContrastPercent,
+    laneStyle,
+    hueSeed,
+    monotoneHueDegrees,
+    lightCanvas: isLightCanvas(theme),
+    role: 'geometry',
+  };
   const branchRule = new RegExp(GIT_GRAPH_BRANCH_RULE.source, 'gi');
 
   return css.replace(
@@ -408,37 +596,15 @@ const remapGitGraphBranchPalette = (
       const n = Number.parseInt(branchIndex, 10);
       if (!Number.isFinite(n)) return full;
 
-      let L: number;
-      let spun: number;
-      let bumped: number;
-
-      if (laneStyle === 'monotone') {
-        const darkGeom = baseLightness >= 42;
-        L = gitGraphMonotoneLightness(n, baseLightness, coef);
-        bumped = gitGraphMonotoneSaturation(coef, n, darkGeom);
-        spun = ((monotoneHueDegrees % 360) + 360) % 360;
-      } else {
-        const jitter = ((((n << 6) ^ (n * 173)) >>> 0) % 983) / 983;
-        const ltDelta = (jitter - 0.5) * 2 * maxLtDelta;
-        const ring = (((((n >>> 3) ^ (n * 91)) >>> 2) % 9) / 9) * satSpread;
-
-        L = Math.round(Math.min(68, Math.max(38, baseLightness + ltDelta)));
-        spun = (((hueSeed + n * hueStepPerBranch) % 360) + 360) % 360;
-        /** Fixed baseline so re-applying the theme does not stack saturation bumps. */
-        const baseSat = 27;
-        const commitBump = kind === 'commit' ? 2 + 5 * coef : 0;
-        bumped = Math.min(
-          74,
-          Math.max(
-            26,
-            baseSat + (4 + 6 * coef) + ring + commitBump + n * 2 * coef,
-          ),
-        );
-      }
+      const color = paletteColorAtIndex(
+        n,
+        params,
+        kind === 'commit' ? { saturationCommitBump: 2 + 5 * coef } : undefined,
+      );
 
       const newBody = body.replace(
         new RegExp(GIT_GRAPH_BRANCH_HSL.source, GIT_GRAPH_BRANCH_HSL.flags),
-        () => `hsl(${spun.toFixed(4)}, ${bumped.toFixed(4)}%, ${L}%)`,
+        () => color,
       );
 
       return `${prefix ?? ''}.${kind}${branchIndex}{${newBody}}`;
@@ -465,7 +631,7 @@ const rewriteInternalStyle = (
     theme,
     settings.surfaceContrast,
   );
-  const monotoneHueFromTheme = gitGraphMonotoneHueDegrees(theme);
+  const paletteBaseHue = resolveChartPaletteBaseHue(theme, settings);
   const branchChipBlock = `
 ${svgScope} rect.branchLabelBkg {
   fill: ${theme.nodeFill} !important;
@@ -488,28 +654,34 @@ ${svgScope} rect.branchLabelBkg {
       .replace(/#552222/gi, theme.edgeStroke);
 
     if (isGitGraph) {
-      if (!svg.hasAttribute(GIT_GRAPH_HUE_SEED_ATTR)) {
-        const seed = captureGitGraphHueSeed(original);
-        svg.setAttribute(GIT_GRAPH_HUE_SEED_ATTR, String(seed ?? 221));
+      let hueSeed: number;
+      if (settings.chartPaletteUseCustomBaseColor) {
+        hueSeed = paletteBaseHue;
+      } else {
+        if (!svg.hasAttribute(GIT_GRAPH_HUE_SEED_ATTR)) {
+          const seed = captureGitGraphHueSeed(original);
+          svg.setAttribute(GIT_GRAPH_HUE_SEED_ATTR, String(seed ?? 221));
+        }
+        const hueSeedRaw = Number.parseFloat(
+          svg.getAttribute(GIT_GRAPH_HUE_SEED_ATTR) ?? '221',
+        );
+        hueSeed = Number.isFinite(hueSeedRaw) ? hueSeedRaw : 221;
       }
-      const hueSeedRaw = Number.parseFloat(
-        svg.getAttribute(GIT_GRAPH_HUE_SEED_ATTR) ?? '221',
-      );
-      const hueSeed = Number.isFinite(hueSeedRaw) ? hueSeedRaw : 221;
       replaced = remapGitGraphBranchPalette(
         replaced,
+        theme,
         gitGraphLightness,
         settings.gitGraphBranchDifferentiation,
         settings.gitGraphContrast,
         hueSeed,
         settings.gitGraphLaneStyle,
-        monotoneHueFromTheme,
+        paletteBaseHue,
       );
     }
 
     // Remaining hsl(..., 0%) (and non–git-graph fallbacks).
     replaced = replaced.replace(
-      /hsl\(\s*([\d.]+)\s*,\s*([\d.]+)%\s*,\s*0%\s*\)/gi,
+      /hsl\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)%\s*,\s*0%\s*\)/gi,
       (_m, hue: string, sat: string) =>
         `hsl(${hue}, ${sat}%, ${gitGraphLightness}%)`,
     );
@@ -580,11 +752,8 @@ export const applyTheme = (
   theme: MermaidTheme,
   settings: SlickMermaidSettings,
 ): SVGSVGElement => {
-  const contextualTheme = contextualizeTheme(
-    theme,
-    svg,
-    settings.surfaceContrast,
-  );
+  const contextualTheme = resolveDiagramTheme(theme, settings, svg);
+  const paletteBaseHue = resolveChartPaletteBaseHue(contextualTheme, settings);
   themeShapes(svg, contextualTheme);
   setContainerRadius(svg, settings);
   themeClusters(svg, contextualTheme);
@@ -593,6 +762,14 @@ export const applyTheme = (
   themeText(svg, contextualTheme);
   themeEdgeLabels(svg, contextualTheme, settings);
   rewriteInternalStyle(svg, contextualTheme, settings);
+  themeIndexedChartColors(
+    svg,
+    contextualTheme,
+    settings,
+    gitGraphGeometryLightnessPct(contextualTheme, settings.surfaceContrast),
+    paletteBaseHue,
+  );
+  themeIndexedChartContrastText(svg, contextualTheme);
   svg.setAttribute(THEMED_FLAG, 'true');
   return svg;
 };

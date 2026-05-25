@@ -82,6 +82,86 @@ const parseCssColor = (color: string): RgbColor | null => {
 const toRgbString = (color: RgbColor): string =>
   `rgb(${clampColor(color.r)}, ${clampColor(color.g)}, ${clampColor(color.b)})`;
 
+/** Parse `#rgb`, `rgb()`, `rgba()`, and `hsl()` for contrast checks. */
+export function parseAnyCssColor(color: string): RgbColor | null {
+  const parsed = parseCssColor(color);
+  if (parsed) return parsed;
+
+  const hsl =
+    /^hsl\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)%\s*,\s*(-?[\d.]+)%\s*\)$/i.exec(
+      color.trim(),
+    );
+  if (!hsl) return null;
+
+  const h = ((Number.parseFloat(hsl[1]) % 360) + 360) % 360;
+  const s = Number.parseFloat(hsl[2]) / 100;
+  const l = Number.parseFloat(hsl[3]) / 100;
+  const chroma = (1 - Math.abs(2 * l - 1)) * s;
+  const x = chroma * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - chroma / 2;
+
+  let rp = 0;
+  let gp = 0;
+  let bp = 0;
+  if (h < 60) {
+    rp = chroma;
+    gp = x;
+  } else if (h < 120) {
+    rp = x;
+    gp = chroma;
+  } else if (h < 180) {
+    gp = chroma;
+    bp = x;
+  } else if (h < 240) {
+    gp = x;
+    bp = chroma;
+  } else if (h < 300) {
+    rp = x;
+    bp = chroma;
+  } else {
+    rp = chroma;
+    bp = x;
+  }
+
+  return {
+    r: (rp + m) * 255,
+    g: (gp + m) * 255,
+    b: (bp + m) * 255,
+    a: 1,
+  };
+}
+
+/** Text that stays readable on top of an indexed chart fill. */
+export function contrastingTextForFill(
+  background: string,
+  theme: MermaidTheme,
+  options?: { areaFill?: boolean },
+): string {
+  const onDarkFill = '#f4f4f0';
+  const onLightFill = isLightCanvas(theme) ? theme.textColor : '#161616';
+  /** Area fills (pie, journey) stay lighter — flip to dark text sooner. */
+  const hslLightTextBelow = options?.areaFill ? 48 : 56;
+
+  const hslMatch =
+    /^hsl\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)%\s*,\s*(-?[\d.]+)%\s*\)$/i.exec(
+      background.trim(),
+    );
+  if (hslMatch) {
+    const lightness = Number.parseFloat(hslMatch[3]);
+    return lightness < hslLightTextBelow ? onDarkFill : onLightFill;
+  }
+
+  const rgb = parseAnyCssColor(background);
+  if (!rgb) return theme.textColor;
+
+  return relativeLuminance(rgb) < 0.38 ? onDarkFill : onLightFill;
+}
+
+export function relativeLuminanceFromCss(color: string): number | null {
+  const rgb = parseAnyCssColor(color);
+  return rgb ? relativeLuminance(rgb) : null;
+}
+
 const mix = (from: RgbColor, to: RgbColor, amount: number): RgbColor => ({
   r: from.r + (to.r - from.r) * amount,
   g: from.g + (to.g - from.g) * amount,
@@ -158,18 +238,179 @@ const hueDegreesFromRgb = (c: RgbColor): number | null => {
   return ((h % 360) + 360) % 360;
 };
 
+/** True when the diagram sits on a light note background. */
+export function isLightCanvas(theme: MermaidTheme): boolean {
+  const surface =
+    parseCssColor(theme.canvas) ?? parseCssColor(theme.clusterFill);
+  if (!surface) return false;
+  return relativeLuminance(surface) >= 0.5;
+}
+
+/** Muddy hues from `--text-muted` / prose — skip as a last-resort fallback only. */
+const isMuddyMonotoneHue = (hue: number): boolean =>
+  (hue > 20 && hue < 130) || hue >= 330;
+
+const parseHueFromCssVar = (raw: string): number | null => {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const direct = Number.parseFloat(trimmed);
+  if (Number.isFinite(direct)) return ((direct % 360) + 360) % 360;
+
+  const hsl = /^hsl\(\s*(-?[\d.]+)/i.exec(trimmed);
+  if (hsl) {
+    const h = Number.parseFloat(hsl[1]);
+    if (Number.isFinite(h)) return ((h % 360) + 360) % 360;
+  }
+
+  const rgb = parseCssColor(trimmed) ?? parseAnyCssColor(trimmed);
+  if (!rgb) return null;
+  const h = hueDegreesFromRgb(rgb);
+  return h === null ? null : h;
+};
+
+const readComputedSurfaceColor = (cssVarName: string): string | null => {
+  const probe = document.createElement('span');
+  probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;background-color:var(${cssVarName})`;
+  document.body.appendChild(probe);
+  const bg = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return null;
+  return bg;
+};
+
+/** Hue from Obsidian surface tokens — border first (most tint), then fills. */
+export function readThemeBackgroundHueDegrees(
+  theme?: MermaidTheme,
+): number | null {
+  const cs = getComputedStyle(document.body);
+  const cssVars = [
+    '--background-modifier-border',
+    '--background-secondary',
+    '--background-primary',
+    '--background-modifier-hover',
+  ] as const;
+
+  for (const name of cssVars) {
+    const computed = readComputedSurfaceColor(name);
+    const fromComputed = computed ? parseHueFromCssVar(computed) : null;
+    if (fromComputed !== null) return fromComputed;
+
+    const fromRaw = parseHueFromCssVar(cs.getPropertyValue(name));
+    if (fromRaw !== null) return fromRaw;
+  }
+
+  if (theme) {
+    for (const css of [
+      theme.nodeStroke,
+      theme.nodeFill,
+      theme.canvas,
+      theme.clusterFill,
+    ]) {
+      const h = parseHueFromCssVar(css);
+      if (h !== null) return h;
+    }
+  }
+
+  return null;
+}
+
 /**
- * Single-family hue for “monotone” git lanes: derives from muted edge / prose
- * colors (--text-muted, --text-normal) before falling back to a cool-neutral default.
+ * Single-family hue for monotone indexed colors — anchored to the note's
+ * background / surface tokens, not accent colors.
  */
 export function gitGraphMonotoneHueDegrees(theme: MermaidTheme): number {
-  for (const css of [theme.edgeStroke, theme.textColor, theme.nodeStroke]) {
-    const rgb = parseCssColor(css);
-    if (!rgb) continue;
-    const h = hueDegreesFromRgb(rgb);
-    if (h !== null) return h;
+  const coolDefault = 218;
+
+  const surfaceHue = readThemeBackgroundHueDegrees(theme);
+  if (surfaceHue !== null) return surfaceHue;
+
+  const edgeHue = parseHueFromCssVar(theme.edgeStroke);
+  if (edgeHue !== null && !isMuddyMonotoneHue(edgeHue)) return edgeHue;
+
+  return coolDefault;
+}
+
+export interface ChartPaletteBaseColorOptions {
+  chartPaletteUseCustomBaseColor: boolean;
+  chartPaletteBaseColor: string;
+}
+
+/** Hue anchor for indexed charts — custom picker wins over theme background. */
+export function resolveChartPaletteBaseHue(
+  theme: MermaidTheme,
+  options: ChartPaletteBaseColorOptions,
+): number {
+  if (options.chartPaletteUseCustomBaseColor) {
+    const customHue = parseHueFromCssVar(options.chartPaletteBaseColor);
+    if (customHue !== null) return customHue;
+    return 218;
   }
-  return 218;
+  return gitGraphMonotoneHueDegrees(theme);
+}
+
+const tintCssColorWithHue = (
+  color: string,
+  hueDegrees: number,
+  saturationPct: number,
+): string => {
+  const rgb = parseAnyCssColor(color);
+  if (!rgb) return color;
+  const lightness = hslLightnessFromRgb(rgb);
+  const hue = (((hueDegrees % 360) + 360) % 360).toFixed(4);
+  const sat = Math.max(0, Math.min(100, saturationPct)).toFixed(4);
+  return `hsl(${hue}, ${sat}%, ${lightness.toFixed(4)}%)`;
+};
+
+/**
+ * Subtle wash of the chart base hue onto diagram surfaces — keeps each fill's
+ * lightness ladder while aligning flowcharts etc. with pie/git coloring.
+ */
+export function applyChartPaletteTintToTheme(
+  theme: MermaidTheme,
+  hueDegrees: number,
+  contrastPercent: number,
+): MermaidTheme {
+  const light = isLightCanvas(theme);
+  const factor = Math.min(1.5, Math.max(0.5, contrastPercent / 100));
+  const fillSat = light
+    ? Math.min(22, 10 + 8 * factor)
+    : Math.min(16, 5 + 6 * factor);
+  const clusterSat = fillSat * 0.85;
+  const strokeSat = Math.min(light ? 26 : 18, fillSat * 1.15);
+
+  return {
+    ...theme,
+    nodeFill: tintCssColorWithHue(theme.nodeFill, hueDegrees, fillSat),
+    clusterFill: tintCssColorWithHue(theme.clusterFill, hueDegrees, clusterSat),
+    nodeStroke: tintCssColorWithHue(theme.nodeStroke, hueDegrees, strokeSat),
+    clusterStroke: tintCssColorWithHue(
+      theme.clusterStroke,
+      hueDegrees,
+      strokeSat,
+    ),
+    edgeLabelBg: tintCssColorWithHue(theme.edgeLabelBg, hueDegrees, clusterSat),
+  };
+}
+
+export interface DiagramThemeOptions extends ChartPaletteBaseColorOptions {
+  chartPaletteTintSurfaces: boolean;
+  surfaceContrast: number;
+}
+
+/** Contextual surface + optional chart-hue tint for a diagram (or Mermaid init). */
+export function resolveDiagramTheme(
+  baseTheme: MermaidTheme,
+  options: DiagramThemeOptions,
+  root?: Element,
+): MermaidTheme {
+  let theme = root
+    ? contextualizeTheme(baseTheme, root, options.surfaceContrast)
+    : baseTheme;
+  if (!options.chartPaletteTintSurfaces) return theme;
+
+  const hue = resolveChartPaletteBaseHue(theme, options);
+  return applyChartPaletteTintToTheme(theme, hue, options.surfaceContrast);
 }
 
 export function readTheme(): MermaidTheme {
