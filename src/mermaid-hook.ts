@@ -1,5 +1,10 @@
 import { loadMermaid } from 'obsidian';
-import { MermaidTheme, resolveDiagramTheme } from './theme';
+import {
+  MermaidTheme,
+  isLightCanvas,
+  resolveDiagramTheme,
+  sanitizeThemeForMermaid,
+} from './theme';
 import {
   normalizeMermaidSource,
   type MermaidNormalizeOptions,
@@ -72,15 +77,33 @@ const buildThemeVariables = (theme: MermaidTheme): Record<string, string> => ({
   activationBorderColor: theme.nodeStroke,
 });
 
-const buildConfig = (theme: MermaidTheme): Record<string, unknown> => ({
-  theme: 'base',
-  themeVariables: buildThemeVariables(theme),
-  flowchart: {
-    htmlLabels: true,
-    curve: 'basis',
-  },
-  securityLevel: 'loose',
-});
+const initializeMermaidSafely = (
+  mermaid: MermaidLike,
+  initialize: (config: Record<string, unknown>) => void,
+  config: Record<string, unknown>,
+): void => {
+  try {
+    initialize(config);
+  } catch (error) {
+    console.error('[slick-mermaid] mermaid.initialize failed', error);
+  }
+};
+
+const buildConfig = (theme: MermaidTheme): Record<string, unknown> => {
+  const safe = sanitizeThemeForMermaid(theme);
+  return {
+    theme: 'base',
+    themeVariables: {
+      ...buildThemeVariables(safe),
+      darkMode: !isLightCanvas(safe),
+    },
+    flowchart: {
+      htmlLabels: true,
+      curve: 'basis',
+    },
+    securityLevel: 'loose',
+  };
+};
 
 const findMermaid = (): MermaidLike | undefined => {
   const w = window as unknown as { mermaid?: MermaidLike };
@@ -110,26 +133,25 @@ export const patchMermaid = (
   const themedForMermaid = (): MermaidTheme =>
     resolveDiagramTheme(getTheme(), getSettings());
 
+  const original = mermaid.initialize.bind(mermaid);
+  const originalRender = mermaid.render.bind(mermaid);
+
+  const applyThemedConfig = (): void => {
+    const finalConfig = buildConfig(themedForMermaid());
+    mermaid.__slickMermaidLastConfig = finalConfig;
+    initializeMermaidSafely(mermaid, original, finalConfig);
+  };
+
   if (mermaid.__slickMermaidPatched) {
     // Re-apply with current theme even if already patched (e.g. plugin reload)
-    mermaid.initialize(buildConfig(themedForMermaid()));
+    applyThemedConfig();
     return () => undefined;
   }
 
-  const original = mermaid.initialize.bind(mermaid);
-  const originalRender = mermaid.render.bind(mermaid);
   mermaid.__slickMermaidPatched = true;
 
-  const merged = (incoming: Record<string, unknown>): void => {
-    const theme = themedForMermaid();
-    const themed = buildConfig(theme);
-    const themeVariables = {
-      ...((incoming.themeVariables as Record<string, string>) ?? {}),
-      ...(themed.themeVariables as Record<string, string>),
-    };
-    const finalConfig = { ...incoming, ...themed, themeVariables };
-    mermaid.__slickMermaidLastConfig = finalConfig;
-    original(finalConfig);
+  const merged = (_incoming: Record<string, unknown>): void => {
+    applyThemedConfig();
   };
 
   mermaid.initialize = merged as MermaidLike['initialize'];
@@ -144,7 +166,7 @@ export const patchMermaid = (
     )) as MermaidLike['render'];
 
   // Force an immediate re-init so any future renders pick up our theme.
-  merged({});
+  applyThemedConfig();
 
   return () => {
     if (mermaid.initialize === merged) {

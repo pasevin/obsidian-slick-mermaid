@@ -4,18 +4,20 @@ Opinionated, minimal, theme-adaptive Mermaid diagrams for Obsidian.
 
 Slick Mermaid makes Mermaid diagrams feel native to whatever Obsidian theme you use. It reads the active theme's background, border, and text colors, matches diagram surfaces to the surrounding note, and adds subtle contrast so nodes and groups stay readable in both light and dark mode.
 
-![Slick Mermaid light theme sequence diagram dialog](assets/slick-mermaid-light-dialog.png)
+![Slick Mermaid in light mode — flow and sequence diagrams](assets/slick-mermaid-light.png)
 
-![Slick Mermaid light theme flow and sequence diagrams](assets/slick-mermaid-light-flow-sequence.png)
+![Slick Mermaid in dark mode — flow and sequence diagrams](assets/slick-mermaid-dark.png)
 
-![Slick Mermaid light theme git graph and pie chart](assets/slick-mermaid-light-git-pie.png)
+![Slick Mermaid in dark mode — class diagram and git graph](assets/slick-mermaid-baseline.png)
 
-![Slick Mermaid light theme class diagram](assets/slick-mermaid-light-class.png)
+![Git graph and pie chart — monotone shades](assets/slick-mermaid-charts-shades.png)
+
+![Git graph and pie chart — rainbow lanes](assets/slick-mermaid-charts-rainbow.png)
 
 ## Demo Videos
 
-- [Watch the light mode demo](assets/slick-mermaid-light.mp4)
-- [Watch the dark mode demo](assets/slick-mermaid-dark.mp4)
+- [Watch the light mode demo](https://youtu.be/eVTpdfWnRvg)
+- [Watch the dark mode demo](https://youtu.be/XBNcL4Jv6kE)
 
 ---
 

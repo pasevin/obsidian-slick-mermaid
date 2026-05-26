@@ -818,7 +818,9 @@ const themeJourneyContrastText = (
     const rect = svg.querySelector(
       `rect.journey-section.section-type-${match[1]}`,
     );
-    setContrastTextFill(el, rect ? readElementFill(rect) : null, theme);
+    setContrastTextFill(el, rect ? readElementFill(rect) : null, theme, {
+      areaFill: true,
+    });
   });
 };
 
@@ -897,9 +899,19 @@ const recolorIndexedClassElements = (
 
 const themeJourneyChartColors = (
   svg: SVGSVGElement,
+  theme: MermaidTheme,
   params: ChartPaletteParams,
 ): void => {
   recolorIndexedClassElements(svg, 'rect.task', /task-type-(\d+)/, params);
+  recolorIndexedClassElements(
+    svg,
+    'rect.journey-section',
+    /section-type-(\d+)/,
+    params,
+  );
+  svg.querySelectorAll('rect.journey-section').forEach((el) => {
+    setSvgStroke(el, theme.clusterStroke, '1');
+  });
   recolorIndexedClassElements(
     svg,
     'circle[class*="actor-"]',
@@ -932,7 +944,7 @@ const themeIndexedChartColors = (
   );
 
   if (role === 'pie') themePieChartColors(svg, theme, params);
-  if (role === 'journey') themeJourneyChartColors(svg, params);
+  if (role === 'journey') themeJourneyChartColors(svg, theme, params);
 };
 
 const remapGitGraphBranchPalette = (
@@ -1011,6 +1023,7 @@ const rewriteInternalStyle = (
     settings.surfaceContrast,
   );
   const isGitGraph = svg.getAttribute('aria-roledescription') === 'gitGraph';
+  const isJourney = svg.getAttribute('aria-roledescription') === 'journey';
   const gitGraphOverrideBlock = isGitGraph
     ? `
 ${svgScope} rect.branchLabelBkg {
@@ -1184,6 +1197,26 @@ ${svgScope} text.noteText {
         settings.gitGraphLaneStyle,
         paletteBaseHue,
       );
+    }
+
+    if (isJourney) {
+      const journeyLightness = gitGraphGeometryLightnessPct(
+        theme,
+        settings.surfaceContrast,
+      );
+      const chartParams = buildChartPaletteParams(
+        theme,
+        journeyLightness,
+        paletteBaseHue,
+        paletteBaseHue,
+        settings,
+        'area',
+      );
+      // Mermaid journey section bands ship with fixed dark purples per section index.
+      replaced = replaced
+        .replace(/#191970/gi, paletteColorAtIndex(0, chartParams))
+        .replace(/#8b008b/gi, paletteColorAtIndex(1, chartParams))
+        .replace(/#000080/gi, paletteColorAtIndex(0, chartParams));
     }
 
     // Remaining hsl(..., 0%) (and non–git-graph fallbacks).

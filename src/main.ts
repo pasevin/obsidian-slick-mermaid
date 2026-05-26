@@ -40,7 +40,14 @@ export default class SlickMermaidPlugin extends Plugin {
 
     // Patch Mermaid before registering our renderer so every render path gets
     // source normalization and theme variables from the first paint.
-    await this.refreshMermaidPatch();
+    try {
+      await this.refreshMermaidPatch();
+    } catch (error) {
+      console.error(
+        '[slick-mermaid] Mermaid patch failed; plugin stays enabled',
+        error,
+      );
+    }
 
     this.registerMarkdownCodeBlockProcessor('mermaid', async (source, el) => {
       await renderMermaidBlock(
