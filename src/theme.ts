@@ -35,11 +35,44 @@ const FALLBACK: MermaidTheme = {
   canvas: '#1e1e1e',
 };
 
-const readVar = (
-  cs: CSSStyleDeclaration,
-  name: string,
-  fallback: string,
-): string => cs.getPropertyValue(name).trim() || fallback;
+type CssColorProperty = 'background-color' | 'color' | 'border-color';
+
+const computedStyleProperty = (
+  property: CssColorProperty,
+): 'backgroundColor' | 'color' | 'borderColor' => {
+  if (property === 'color') return 'color';
+  if (property === 'border-color') return 'borderColor';
+  return 'backgroundColor';
+};
+
+/** Resolve an Obsidian CSS variable to a computed color (never raw `calc()`). */
+const readComputedCssColor = (
+  cssVarName: string,
+  property: CssColorProperty,
+): string | null => {
+  const probe = document.createElement('span');
+  probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;${property}:var(${cssVarName})`;
+  document.body.appendChild(probe);
+  const value = getComputedStyle(probe)[computedStyleProperty(property)];
+  probe.remove();
+  if (!value || value === 'transparent' || value === 'rgba(0, 0, 0, 0)') {
+    return null;
+  }
+  return value;
+};
+
+/** Mermaid themeVariables only accept hex — not rgb(), hsl(), or calc(). */
+export function toMermaidSafeColor(color: string, fallback: string): string {
+  const trimmed = color.trim();
+  if (!trimmed || /calc\s*\(/i.test(trimmed) || /var\s*\(/i.test(trimmed)) {
+    const fb = parseCssColor(fallback) ?? parseAnyCssColor(fallback);
+    return fb ? toHexString(fb) : fallback;
+  }
+  const rgb = parseCssColor(trimmed) ?? parseAnyCssColor(trimmed);
+  if (rgb) return toHexString(rgb);
+  const fb = parseCssColor(fallback) ?? parseAnyCssColor(fallback);
+  return fb ? toHexString(fb) : fallback;
+}
 
 const clampColor = (value: number): number =>
   Math.max(0, Math.min(255, Math.round(value)));
@@ -81,6 +114,13 @@ const parseCssColor = (color: string): RgbColor | null => {
 
 const toRgbString = (color: RgbColor): string =>
   `rgb(${clampColor(color.r)}, ${clampColor(color.g)}, ${clampColor(color.b)})`;
+
+const toHexString = (color: RgbColor): string => {
+  const r = clampColor(color.r).toString(16).padStart(2, '0');
+  const g = clampColor(color.g).toString(16).padStart(2, '0');
+  const b = clampColor(color.b).toString(16).padStart(2, '0');
+  return `#${r}${g}${b}`;
+};
 
 /** Parse `#rgb`, `rgb()`, `rgba()`, and `hsl()` for contrast checks. */
 export function parseAnyCssColor(color: string): RgbColor | null {
@@ -282,15 +322,8 @@ const parseHueFromCssVar = (raw: string): number | null => {
   return h === null ? null : h;
 };
 
-const readComputedSurfaceColor = (cssVarName: string): string | null => {
-  const probe = document.createElement('span');
-  probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;background-color:var(${cssVarName})`;
-  document.body.appendChild(probe);
-  const bg = getComputedStyle(probe).backgroundColor;
-  probe.remove();
-  if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return null;
-  return bg;
-};
+const readComputedSurfaceColor = (cssVarName: string): string | null =>
+  readComputedCssColor(cssVarName, 'background-color');
 
 /** Skip warm/yellow accent hues when anchoring tints to the note surface. */
 const acceptSurfaceHue = (raw: string | null | undefined): number | null => {
@@ -453,26 +486,66 @@ export function resolveDiagramTheme(
   );
 }
 
-export function readTheme(): MermaidTheme {
-  const cs = getComputedStyle(document.body);
+/** Colors safe for Mermaid `initialize` and SVG DOM theming. */
+export function sanitizeThemeForMermaid(theme: MermaidTheme): MermaidTheme {
   return {
-    nodeFill: readVar(cs, '--background-secondary', FALLBACK.nodeFill),
-    nodeStroke: readVar(
-      cs,
-      '--background-modifier-border',
-      FALLBACK.nodeStroke,
-    ),
-    clusterFill: readVar(cs, '--background-primary', FALLBACK.clusterFill),
-    clusterStroke: readVar(
-      cs,
-      '--background-modifier-border',
+    nodeFill: toMermaidSafeColor(theme.nodeFill, FALLBACK.nodeFill),
+    nodeStroke: toMermaidSafeColor(theme.nodeStroke, FALLBACK.nodeStroke),
+    clusterFill: toMermaidSafeColor(theme.clusterFill, FALLBACK.clusterFill),
+    clusterStroke: toMermaidSafeColor(
+      theme.clusterStroke,
       FALLBACK.clusterStroke,
     ),
-    edgeStroke: readVar(cs, '--text-muted', FALLBACK.edgeStroke),
-    textColor: readVar(cs, '--text-normal', FALLBACK.textColor),
-    edgeLabelBg: readVar(cs, '--background-primary', FALLBACK.edgeLabelBg),
-    canvas: readVar(cs, '--background-primary', FALLBACK.canvas),
+    edgeStroke: toMermaidSafeColor(theme.edgeStroke, FALLBACK.edgeStroke),
+    textColor: toMermaidSafeColor(theme.textColor, FALLBACK.textColor),
+    edgeLabelBg: toMermaidSafeColor(theme.edgeLabelBg, FALLBACK.edgeLabelBg),
+    canvas: toMermaidSafeColor(theme.canvas, FALLBACK.canvas),
   };
+}
+
+export function readTheme(): MermaidTheme {
+  const specs: Array<[keyof MermaidTheme, string, CssColorProperty, string]> = [
+    [
+      'nodeFill',
+      '--background-secondary',
+      'background-color',
+      FALLBACK.nodeFill,
+    ],
+    [
+      'nodeStroke',
+      '--background-modifier-border',
+      'border-color',
+      FALLBACK.nodeStroke,
+    ],
+    [
+      'clusterFill',
+      '--background-primary',
+      'background-color',
+      FALLBACK.clusterFill,
+    ],
+    [
+      'clusterStroke',
+      '--background-modifier-border',
+      'border-color',
+      FALLBACK.clusterStroke,
+    ],
+    ['edgeStroke', '--text-muted', 'color', FALLBACK.edgeStroke],
+    ['textColor', '--text-normal', 'color', FALLBACK.textColor],
+    [
+      'edgeLabelBg',
+      '--background-primary',
+      'background-color',
+      FALLBACK.edgeLabelBg,
+    ],
+    ['canvas', '--background-primary', 'background-color', FALLBACK.canvas],
+  ];
+
+  const theme = { ...FALLBACK };
+  for (const [key, varName, property, fallback] of specs) {
+    const computed = readComputedCssColor(varName, property);
+    theme[key] = toMermaidSafeColor(computed ?? fallback, fallback);
+  }
+  return theme;
 }
 
 /** Stable snapshot of resolved colors — used to detect dark/light or theme switches. */
