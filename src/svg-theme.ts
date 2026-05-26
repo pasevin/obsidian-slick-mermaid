@@ -5,6 +5,7 @@ import {
   resolveChartPaletteBaseHue,
   resolveDiagramTheme,
   isLightCanvas,
+  themeFingerprint,
 } from './theme';
 import type { GitGraphLaneStyle, SlickMermaidSettings } from './settings';
 import {
@@ -16,6 +17,8 @@ import {
 } from './chart-palette';
 
 const THEMED_FLAG = 'data-slick-themed';
+/** Last resolved palette applied to this SVG — used to reset git/chart hue seeds on mode switch. */
+const THEME_FINGERPRINT_ATTR = 'data-slick-theme-fingerprint';
 /** Mermaid's base hue from `.commit0` before we rewrite; keeps branch colors stable across re-themes. */
 const GIT_GRAPH_HUE_SEED_ATTR = 'data-slick-git-hue-seed';
 /** Captured once per SVG for chromatic indexed charts (pie, journey). */
@@ -731,6 +734,44 @@ const themePieContrastText = (
   });
 };
 
+/** Git graph label chips are styled in CSS only — stamp fills so mode switches repaint. */
+const themeGitGraphLabelBackgrounds = (
+  svg: SVGSVGElement,
+  theme: MermaidTheme,
+  settings: SlickMermaidSettings,
+): void => {
+  if (svg.getAttribute('aria-roledescription') !== 'gitGraph') return;
+
+  const corner = settings.edgeLabelCornerRadius;
+
+  svg
+    .querySelectorAll('rect.commit-label-bkg, rect.tag-label-bkg')
+    .forEach((el) => {
+      setSvgFill(el, theme.edgeLabelBg);
+      if (isSvgElement(el)) {
+        el.setCssProps({ opacity: '0.5' });
+        if (corner > 0 && el instanceof SVGRectElement) {
+          const radius = Math.min(corner, 6);
+          el.setAttribute('rx', String(radius));
+          el.setAttribute('ry', String(radius));
+        }
+      }
+    });
+
+  svg.querySelectorAll('rect.branchLabelBkg').forEach((el) => {
+    setSvgFill(el, theme.nodeFill);
+    setSvgStroke(el, theme.nodeStroke, '1');
+    if (isSvgElement(el)) {
+      el.setCssProps({ opacity: '1' });
+      if (corner > 0 && el instanceof SVGRectElement) {
+        const radius = Math.min(corner, 6);
+        el.setAttribute('rx', String(radius));
+        el.setAttribute('ry', String(radius));
+      }
+    }
+  });
+};
+
 const themeGitGraphContrastText = (
   svg: SVGSVGElement,
   theme: MermaidTheme,
@@ -980,6 +1021,7 @@ const rewriteInternalStyle = (
   theme: MermaidTheme,
   settings: SlickMermaidSettings,
   paletteBaseHue: number,
+  paletteChanged: boolean,
 ): void => {
   const neutralOverrideMarker = '/* slick-mermaid-neutral-overrides */';
   const svgScope = svg.id ? `#${svg.id}` : '';
@@ -987,11 +1029,33 @@ const rewriteInternalStyle = (
     theme,
     settings.surfaceContrast,
   );
-  const branchChipBlock = `
+  const isGitGraph = svg.getAttribute('aria-roledescription') === 'gitGraph';
+  const gitGraphOverrideBlock = isGitGraph
+    ? `
 ${svgScope} rect.branchLabelBkg {
   fill: ${theme.nodeFill} !important;
   stroke: ${theme.nodeStroke} !important;
-}`;
+  opacity: 1 !important;
+}
+${svgScope} rect.commit-label-bkg {
+  fill: ${theme.edgeLabelBg} !important;
+  opacity: 0.5 !important;
+}
+${svgScope} rect.tag-label-bkg {
+  fill: ${theme.edgeLabelBg} !important;
+  stroke: ${theme.nodeStroke} !important;
+}
+${svgScope} .commit-label,
+${svgScope} .tag-label {
+  fill: ${theme.textColor} !important;
+}
+${svgScope} .branchLabel text,
+${svgScope} [class*="branch-label"] text,
+${svgScope} .branch-label text {
+  fill: ${theme.textColor} !important;
+}
+`
+    : '';
   const isSequence = svg.getAttribute('aria-roledescription') === 'sequence';
   const isClassDiagram = svg.getAttribute('aria-roledescription') === 'class';
   const isErDiagram = svg.getAttribute('aria-roledescription') === 'er';
@@ -1074,7 +1138,6 @@ ${svgScope} text.noteText {
 `
     : '';
   const styleNodes = svg.querySelectorAll('style');
-  const isGitGraph = svg.getAttribute('aria-roledescription') === 'gitGraph';
 
   styleNodes.forEach((node) => {
     const original = (node.textContent ?? '').split(neutralOverrideMarker)[0];
@@ -1099,18 +1162,42 @@ ${svgScope} text.noteText {
       );
 
     if (isGitGraph) {
+      replaced = replaced
+        .replace(
+          /\.commit-label-bkg\s*\{[^}]*\}/gi,
+          `.commit-label-bkg{font-size:10px;fill:${theme.edgeLabelBg};opacity:0.5}`,
+        )
+        .replace(
+          /\.tag-label-bkg\s*\{[^}]*\}/gi,
+          `.tag-label-bkg{fill:${theme.edgeLabelBg};stroke:${theme.nodeStroke}}`,
+        )
+        .replace(
+          /\.commit-merge\s*\{[^}]*\}/gi,
+          `.commit-merge{stroke:${theme.nodeFill};fill:${theme.nodeFill}}`,
+        )
+        .replace(
+          /\.commit-reverse\s*\{[^}]*\}/gi,
+          `.commit-reverse{stroke:${theme.nodeFill};fill:${theme.nodeFill};stroke-width:3}`,
+        )
+        .replace(
+          /\.commit-highlight-inner\s*\{[^}]*\}/gi,
+          `.commit-highlight-inner{stroke:${theme.nodeFill};fill:${theme.nodeFill}}`,
+        );
+
       let hueSeed: number;
       if (settings.chartPaletteUseCustomBaseColor) {
         hueSeed = paletteBaseHue;
+      } else if (!svg.hasAttribute(GIT_GRAPH_HUE_SEED_ATTR)) {
+        const seed = paletteChanged
+          ? paletteBaseHue
+          : (captureGitGraphHueSeed(original) ?? paletteBaseHue);
+        svg.setAttribute(GIT_GRAPH_HUE_SEED_ATTR, String(seed));
+        hueSeed = seed;
       } else {
-        if (!svg.hasAttribute(GIT_GRAPH_HUE_SEED_ATTR)) {
-          const seed = captureGitGraphHueSeed(original);
-          svg.setAttribute(GIT_GRAPH_HUE_SEED_ATTR, String(seed ?? 221));
-        }
         const hueSeedRaw = Number.parseFloat(
           svg.getAttribute(GIT_GRAPH_HUE_SEED_ATTR) ?? '221',
         );
-        hueSeed = Number.isFinite(hueSeedRaw) ? hueSeedRaw : 221;
+        hueSeed = Number.isFinite(hueSeedRaw) ? hueSeedRaw : paletteBaseHue;
       }
       replaced = remapGitGraphBranchPalette(
         replaced,
@@ -1179,7 +1266,7 @@ ${svgScope} foreignObject * {
   fill: ${theme.textColor} !important;
   color: ${theme.textColor} !important;
 }
-${branchChipBlock}${erOverrideBlock}${classMarkerOverrideBlock}${sequenceOverrideBlock}
+${gitGraphOverrideBlock}${erOverrideBlock}${classMarkerOverrideBlock}${sequenceOverrideBlock}
 `;
   });
 };
@@ -1199,6 +1286,17 @@ export const applyTheme = (
 ): SVGSVGElement => {
   const contextualTheme = resolveDiagramTheme(theme, settings, svg);
   const paletteBaseHue = resolveChartPaletteBaseHue(contextualTheme, settings);
+  const fingerprint = themeFingerprint(contextualTheme);
+  const priorFingerprint = svg.getAttribute(THEME_FINGERPRINT_ATTR);
+  const paletteChanged = Boolean(
+    priorFingerprint && priorFingerprint !== fingerprint,
+  );
+  if (paletteChanged) {
+    svg.removeAttribute(GIT_GRAPH_HUE_SEED_ATTR);
+    svg.removeAttribute(CHART_HUE_SEED_ATTR);
+  }
+  svg.setAttribute(THEME_FINGERPRINT_ATTR, fingerprint);
+
   themeShapes(svg, contextualTheme);
   setContainerRadius(svg, settings);
   themeClusters(svg, contextualTheme);
@@ -1206,7 +1304,13 @@ export const applyTheme = (
   themeEdges(svg, contextualTheme);
   themeText(svg, contextualTheme);
   themeEdgeLabels(svg, contextualTheme, settings);
-  rewriteInternalStyle(svg, contextualTheme, settings, paletteBaseHue);
+  rewriteInternalStyle(
+    svg,
+    contextualTheme,
+    settings,
+    paletteBaseHue,
+    paletteChanged,
+  );
   themeIndexedChartColors(
     svg,
     contextualTheme,
@@ -1217,6 +1321,7 @@ export const applyTheme = (
   themeIndexedChartContrastText(svg, contextualTheme);
   themeSequenceDiagram(svg, contextualTheme);
   themeMarkerDefs(svg, contextualTheme);
+  themeGitGraphLabelBackgrounds(svg, contextualTheme, settings);
   svg.setAttribute(THEMED_FLAG, 'true');
   return svg;
 };
