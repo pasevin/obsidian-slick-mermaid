@@ -54,6 +54,8 @@ const SEQUENCE_LINE_SELECTORS = [
   'line.messageLine1',
 ].join(',');
 
+const STATE_LINE_SELECTORS = ['g.stateGroup line', 'line.note-edge'].join(',');
+
 const CLUSTER_SELECTORS = [
   '.cluster rect',
   '.cluster polygon',
@@ -511,6 +513,26 @@ const themeSequenceDiagram = (
       : theme.textColor;
     el.setCssProps({ stroke, fill: 'none' });
     el.setAttribute('stroke', stroke);
+    el.setAttribute('fill', 'none');
+  });
+};
+
+/** State dividers and connectors are not in generic edge selectors. */
+const themeStateDiagram = (svg: SVGSVGElement, theme: MermaidTheme): void => {
+  if (svg.getAttribute('aria-roledescription') !== 'stateDiagram') return;
+
+  svg
+    .querySelectorAll('g.stateGroup rect, .statediagram-cluster rect')
+    .forEach((el) => {
+      setSvgFill(el, theme.nodeFill);
+      setSvgStroke(el, theme.nodeStroke, '1');
+    });
+
+  svg.querySelectorAll(STATE_LINE_SELECTORS).forEach((el) => {
+    if (!isSvgElement(el)) return;
+    clearInlineStyle(el);
+    el.setCssProps({ stroke: theme.edgeStroke, fill: 'none' });
+    el.setAttribute('stroke', theme.edgeStroke);
     el.setAttribute('fill', 'none');
   });
 };
@@ -1016,9 +1038,6 @@ ${svgScope} .branch-label text {
 `
     : '';
   const isSequence = svg.getAttribute('aria-roledescription') === 'sequence';
-  const isStateDiagram =
-    svg.getAttribute('aria-roledescription') === 'stateDiagram';
-  const isPie = svg.getAttribute('aria-roledescription') === 'pie';
   const isClassDiagram = svg.getAttribute('aria-roledescription') === 'class';
   const isErDiagram = svg.getAttribute('aria-roledescription') === 'er';
   const erOverrideBlock = isErDiagram
@@ -1095,43 +1114,6 @@ ${svgScope} line.messageLine1 {
 ${svgScope} text.messageText,
 ${svgScope} text.loopText,
 ${svgScope} text.noteText {
-  fill: ${theme.textColor} !important;
-}
-${svgScope} text.actor > tspan {
-  fill: ${theme.textColor} !important;
-}
-`
-    : '';
-  const stateOverrideBlock = isStateDiagram
-    ? `
-${svgScope} g.stateGroup rect,
-${svgScope} .statediagram-cluster rect,
-${svgScope} .node rect,
-${svgScope} .node polygon {
-  fill: ${theme.nodeFill} !important;
-  stroke: ${theme.nodeStroke} !important;
-}
-${svgScope} .transition,
-${svgScope} .note-edge,
-${svgScope} g.stateGroup line {
-  stroke: ${theme.edgeStroke} !important;
-}
-${svgScope} .stateLabel text,
-${svgScope} .nodeLabel,
-${svgScope} .statediagramTitleText {
-  fill: ${theme.textColor} !important;
-}
-`
-    : '';
-  const pieOverrideBlock = isPie
-    ? `
-${svgScope} path.pieCircle {
-  stroke: ${theme.nodeStroke} !important;
-  opacity: 1 !important;
-}
-${svgScope} .pieTitleText,
-${svgScope} .slice,
-${svgScope} .legend text {
   fill: ${theme.textColor} !important;
 }
 `
@@ -1267,7 +1249,7 @@ ${svgScope} foreignObject * {
   fill: ${theme.textColor} !important;
   color: ${theme.textColor} !important;
 }
-${gitGraphOverrideBlock}${erOverrideBlock}${classMarkerOverrideBlock}${sequenceOverrideBlock}${stateOverrideBlock}${pieOverrideBlock}
+${gitGraphOverrideBlock}${erOverrideBlock}${classMarkerOverrideBlock}${sequenceOverrideBlock}
 `;
   });
 };
@@ -1325,6 +1307,7 @@ export const applyTheme = (
   );
   themeIndexedChartContrastText(svg, contextualTheme);
   themeSequenceDiagram(svg, contextualTheme);
+  themeStateDiagram(svg, contextualTheme);
   themeMarkerDefs(svg, contextualTheme);
   themeGitGraphLabelBackgrounds(svg, contextualTheme, settings);
   svg.setAttribute(THEMED_FLAG, 'true');
