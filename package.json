@@ -1,11 +1,12 @@
 {
   "name": "slick-mermaid",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Minimal, theme-aware Mermaid diagrams with a larger pan / zoom viewer for Obsidian.",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
+    "vault:sync": "npm run build && bash scripts/sync-dev-vault.sh",
     "version": "node version-bump.mjs && git add manifest.json versions.json"
   },
   "keywords": [

@@ -20,14 +20,72 @@
 /* Don't force-scale the SVG. Chromium clips foreignObject HTML labels when an
  * ancestor SVG is CSS-scaled, even if the viewBox is unchanged. We keep the
  * intrinsic SVG dimensions and let the parent scroll horizontally for wide
- * diagrams. The fullscreen viewer is the answer for very wide diagrams. */
-.mermaid svg,
-.mermaid-preview svg {
+ * diagrams. The fullscreen viewer is the answer for very wide diagrams.
+ *
+ * Theme invert/filter rules often target broad selectors like
+ * `.theme-dark .markdown-preview-view svg`. We reset `filter` only under
+ * Obsidian view roots and only on hosts we own:
+ * — `slick-mermaid-rendered` (renderer.ts)
+ * — `slick-mermaid-host` / `data-slick-fs` (fullscreen.ts — the element that
+ *   actually wraps the diagram when main.ts post-processing targets an outer
+ *   `.mermaid` wrapper too)
+ * `:is(...)` keeps specificity high without `!important` (plugin review). */
+.markdown-preview-view
+  :is(.mermaid, .mermaid-preview):is(
+    .slick-mermaid-rendered,
+    .slick-mermaid-host[data-slick-fs]
+  )
+  svg,
+.markdown-reading-view
+  :is(.mermaid, .mermaid-preview):is(
+    .slick-mermaid-rendered,
+    .slick-mermaid-host[data-slick-fs]
+  )
+  svg,
+.markdown-source-view
+  :is(.mermaid, .mermaid-preview):is(
+    .slick-mermaid-rendered,
+    .slick-mermaid-host[data-slick-fs]
+  )
+  svg {
   display: inline-block;
   vertical-align: top;
   max-width: 100%;
   height: auto;
   filter: none;
+}
+
+/* Sequence / other native-SVG labels: typography should follow the diagram root
+ * (Mermaid sets font on #<svg-id> in its embedded stylesheet). Some themes pin
+ * a larger Markdown font onto `svg`; that can blow past boxes Mermaid sized for
+ * its defaults. `:where(...)` avoids adding specificity so fill/stroke edits in
+ * JS stay predictable. */
+.markdown-preview-view
+  :is(.mermaid, .mermaid-preview):is(
+    .slick-mermaid-rendered,
+    .slick-mermaid-host[data-slick-fs]
+  )
+  svg
+  :where(text, tspan),
+.markdown-reading-view
+  :is(.mermaid, .mermaid-preview):is(
+    .slick-mermaid-rendered,
+    .slick-mermaid-host[data-slick-fs]
+  )
+  svg
+  :where(text, tspan),
+.markdown-source-view
+  :is(.mermaid, .mermaid-preview):is(
+    .slick-mermaid-rendered,
+    .slick-mermaid-host[data-slick-fs]
+  )
+  svg
+  :where(text, tspan) {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  font-variant: inherit;
+  letter-spacing: inherit;
 }
 
 .slick-mermaid-measure-host {
@@ -135,7 +193,7 @@
   cursor: grabbing;
 }
 
-.slick-mermaid-fs-stage svg {
+.modal.slick-mermaid-fs-modal .slick-mermaid-fs-stage svg {
   position: absolute;
   top: 0;
   left: 0;
@@ -146,4 +204,33 @@
   transform-origin: 0 0;
   will-change: transform;
   filter: none;
+}
+
+/* ─── Settings tab: collapsible advanced section ─────────────────────── */
+
+.slick-mermaid-settings-details {
+  margin: 1.25em 0 0.75em;
+  border-top: 1px solid var(--background-modifier-border);
+  padding-top: 0.5em;
+}
+
+.slick-mermaid-settings-summary {
+  cursor: pointer;
+  font-weight: var(--font-semibold);
+  font-size: var(--font-ui-medium);
+  color: var(--text-normal);
+  padding: 0.35em 0;
+  list-style: none;
+}
+
+.slick-mermaid-settings-summary::-webkit-details-marker {
+  display: none;
+}
+
+.slick-mermaid-settings-details-body {
+  margin-top: 0.35em;
+}
+
+.slick-mermaid-settings-details-intro {
+  margin: 0 0 0.75em;
 }

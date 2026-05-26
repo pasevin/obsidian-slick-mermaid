@@ -1,7 +1,10 @@
-import { loadMermaid } from "obsidian";
-import { MermaidTheme } from "./theme";
-import { normalizeMermaidSource, type MermaidNormalizeOptions } from "./source-normalizer";
-import type { SlickMermaidSettings } from "./settings";
+import { loadMermaid } from 'obsidian';
+import { MermaidTheme, resolveDiagramTheme } from './theme';
+import {
+  normalizeMermaidSource,
+  type MermaidNormalizeOptions,
+} from './source-normalizer';
+import type { SlickMermaidSettings } from './settings';
 
 /**
  * Obsidian bundles a single Mermaid instance and exposes it as `window.mermaid`.
@@ -16,11 +19,7 @@ import type { SlickMermaidSettings } from "./settings";
 
 interface MermaidLike {
   initialize: (config: Record<string, unknown>) => void;
-  render: (
-    id: string,
-    source: string,
-    container?: Element,
-  ) => unknown;
+  render: (id: string, source: string, container?: Element) => unknown;
   __slickMermaidPatched?: boolean;
   __slickMermaidLastConfig?: Record<string, unknown>;
 }
@@ -59,16 +58,28 @@ const buildThemeVariables = (theme: MermaidTheme): Record<string, string> => ({
   attributeBackgroundColorEven: theme.clusterFill,
   attributeBorderColor: theme.nodeStroke,
   relationshipColor: theme.edgeStroke,
+  // Sequence diagrams — inline actor rects ignore generic node rules without these
+  actorBkg: theme.nodeFill,
+  actorBorder: theme.nodeStroke,
+  actorTextColor: theme.textColor,
+  actorLineColor: theme.edgeStroke,
+  signalColor: theme.textColor,
+  signalTextColor: theme.textColor,
+  labelBoxBkgColor: theme.nodeFill,
+  labelBoxBorderColor: theme.nodeStroke,
+  loopTextColor: theme.textColor,
+  activationBkgColor: theme.nodeFill,
+  activationBorderColor: theme.nodeStroke,
 });
 
 const buildConfig = (theme: MermaidTheme): Record<string, unknown> => ({
-  theme: "base",
+  theme: 'base',
   themeVariables: buildThemeVariables(theme),
   flowchart: {
     htmlLabels: true,
-    curve: "basis",
+    curve: 'basis',
   },
-  securityLevel: "loose",
+  securityLevel: 'loose',
 });
 
 const findMermaid = (): MermaidLike | undefined => {
@@ -93,12 +104,15 @@ export const patchMermaid = (
 ): (() => void) => {
   const mermaid = findMermaid();
   if (!mermaid) {
-    console.warn("[slick-mermaid] window.mermaid not available; skipping hook");
+    console.warn('[slick-mermaid] window.mermaid not available; skipping hook');
     return () => undefined;
   }
+  const themedForMermaid = (): MermaidTheme =>
+    resolveDiagramTheme(getTheme(), getSettings());
+
   if (mermaid.__slickMermaidPatched) {
     // Re-apply with current theme even if already patched (e.g. plugin reload)
-    mermaid.initialize(buildConfig(getTheme()));
+    mermaid.initialize(buildConfig(themedForMermaid()));
     return () => undefined;
   }
 
@@ -107,24 +121,27 @@ export const patchMermaid = (
   mermaid.__slickMermaidPatched = true;
 
   const merged = (incoming: Record<string, unknown>): void => {
-    const theme = getTheme();
+    const theme = themedForMermaid();
     const themed = buildConfig(theme);
     const themeVariables = {
       ...((incoming.themeVariables as Record<string, string>) ?? {}),
-      ...themed.themeVariables as Record<string, string>,
+      ...(themed.themeVariables as Record<string, string>),
     };
     const finalConfig = { ...incoming, ...themed, themeVariables };
     mermaid.__slickMermaidLastConfig = finalConfig;
     original(finalConfig);
   };
 
-  mermaid.initialize = merged as MermaidLike["initialize"];
+  mermaid.initialize = merged as MermaidLike['initialize'];
   mermaid.render = ((id, source, container) =>
     originalRender(
       id,
-      normalizeMermaidSource(source, normalizeOptionsFromSettings(getSettings())),
+      normalizeMermaidSource(
+        source,
+        normalizeOptionsFromSettings(getSettings()),
+      ),
       container,
-    )) as MermaidLike["render"];
+    )) as MermaidLike['render'];
 
   // Force an immediate re-init so any future renders pick up our theme.
   merged({});

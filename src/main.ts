@@ -1,18 +1,18 @@
-import { Plugin } from "obsidian";
-import { MermaidTheme, readTheme } from "./theme";
-import { applyTheme, themeAllVisibleSvgs } from "./svg-theme";
-import { observeSvgs } from "./observer";
-import { mountFullscreenButton } from "./fullscreen";
-import { loadAndPatchMermaid } from "./mermaid-hook";
-import { renderMermaidBlock } from "./renderer";
+import { Plugin, MarkdownView } from 'obsidian';
+import { MermaidTheme, readTheme, themeFingerprint } from './theme';
+import { applyTheme, themeAllVisibleSvgs } from './svg-theme';
+import { observeSvgs } from './observer';
+import { mountFullscreenButton } from './fullscreen';
+import { loadAndPatchMermaid } from './mermaid-hook';
+import { renderMermaidBlock } from './renderer';
 import {
   DEFAULT_SETTINGS,
   normalizeSettings,
   SlickMermaidSettingTab,
-} from "./settings";
-import type { SlickMermaidSettings } from "./settings";
+} from './settings';
+import type { SlickMermaidSettings } from './settings';
 
-const MERMAID_HOST_SELECTORS = [".mermaid", ".mermaid-preview"].join(",");
+const MERMAID_HOST_SELECTORS = ['.mermaid', '.mermaid-preview'].join(',');
 
 export default class SlickMermaidPlugin extends Plugin {
   private observer?: MutationObserver;
@@ -22,22 +22,27 @@ export default class SlickMermaidPlugin extends Plugin {
   private mermaidPatchVersion = 0;
   private themeRefreshFrame?: number;
   private themeRefreshTimers: number[] = [];
+  /** Last palette we fully re-rendered for (not just DOM re-themed). */
+  private fingerprintAtLastFullRender = '';
 
   async onload(): Promise<void> {
     await this.loadSettings();
     this.refreshTheme();
+    this.fingerprintAtLastFullRender = themeFingerprint(this.cachedTheme);
 
-    this.addSettingTab(new SlickMermaidSettingTab(this.app, this, {
-      getSettings: () => this.settings,
-      updateSettings: (settings) => this.updateSettings(settings),
-      resetSettingsToDefaults: () => this.resetSettingsToDefaults(),
-    }));
+    this.addSettingTab(
+      new SlickMermaidSettingTab(this.app, this, {
+        getSettings: () => this.settings,
+        updateSettings: (settings) => this.updateSettings(settings),
+        resetSettingsToDefaults: () => this.resetSettingsToDefaults(),
+      }),
+    );
 
-    // Hook Mermaid so future renders come out themed natively. This is the
-    // primary mechanism — we don't rely on post-render mutation to win.
-    void this.refreshMermaidPatch();
+    // Patch Mermaid before registering our renderer so every render path gets
+    // source normalization and theme variables from the first paint.
+    await this.refreshMermaidPatch();
 
-    this.registerMarkdownCodeBlockProcessor("mermaid", async (source, el) => {
+    this.registerMarkdownCodeBlockProcessor('mermaid', async (source, el) => {
       await renderMermaidBlock(
         this.app,
         source,
@@ -68,14 +73,18 @@ export default class SlickMermaidPlugin extends Plugin {
     );
 
     this.registerEvent(
-      this.app.workspace.on("css-change", () => {
+      this.app.workspace.on('css-change', () => {
         this.scheduleThemeRefresh();
       }),
     );
 
     this.app.workspace.onLayoutReady(() => {
+      this.refreshOpenMarkdownViews();
       this.themeContainersWithin(document.body);
-      window.setTimeout(() => this.themeContainersWithin(document.body), 250);
+      window.setTimeout(() => {
+        this.refreshOpenMarkdownViews();
+        this.themeContainersWithin(document.body);
+      }, 250);
       window.setTimeout(() => this.themeContainersWithin(document.body), 1000);
     });
   }
@@ -86,15 +95,13 @@ export default class SlickMermaidPlugin extends Plugin {
     this.unpatchMermaid?.();
     this.observer?.disconnect();
     document
-      .querySelectorAll(".slick-mermaid-fs-btn")
+      .querySelectorAll('.slick-mermaid-fs-btn')
       .forEach((el) => el.remove());
-    document
-      .querySelectorAll(".slick-mermaid-host")
-      .forEach((el) => {
-        el.removeClass("slick-mermaid-host");
-        el.removeAttribute("data-slick-fs");
-        el.removeAttribute("data-slick-fs-dblclick");
-      });
+    document.querySelectorAll('.slick-mermaid-host').forEach((el) => {
+      el.removeClass('slick-mermaid-host');
+      el.removeAttribute('data-slick-fs');
+      el.removeAttribute('data-slick-fs-dblclick');
+    });
   }
 
   private refreshTheme(): void {
@@ -102,8 +109,24 @@ export default class SlickMermaidPlugin extends Plugin {
   }
 
   private async loadSettings(): Promise<void> {
-    const data = await this.loadData() as Partial<SlickMermaidSettings> | null;
-    this.settings = normalizeSettings(data);
+    const raw = (await this.loadData()) as
+      | (Partial<SlickMermaidSettings> & Record<string, unknown>)
+      | null
+      | undefined;
+    this.settings = normalizeSettings(raw ?? null);
+
+    // Older saves omitted these keys — Obsidian wouldn't persist them until a
+    // setting toggled after upgrade, so reopening Obsidian snapped back to
+    // inferred defaults unless we backfill once.
+    const staleSave =
+      raw !== null &&
+      typeof raw === 'object' &&
+      (typeof raw.gitGraphLaneStyle !== 'string' ||
+        typeof raw.gitGraphBranchDifferentiation !== 'number' ||
+        typeof raw.gitGraphContrast !== 'number');
+    if (staleSave) {
+      await this.saveSettings();
+    }
   }
 
   private async saveSettings(): Promise<void> {
@@ -113,7 +136,7 @@ export default class SlickMermaidPlugin extends Plugin {
   private async resetSettingsToDefaults(): Promise<void> {
     this.settings = normalizeSettings(null);
     await this.saveSettings();
-    this.refreshRenderedDiagrams(true);
+    void this.forceRerenderMarkdownDiagrams();
   }
 
   private async updateSettings(
@@ -121,17 +144,49 @@ export default class SlickMermaidPlugin extends Plugin {
   ): Promise<void> {
     this.settings = normalizeSettings({ ...this.settings, ...settings });
     await this.saveSettings();
-    this.refreshRenderedDiagrams(true);
+    void this.forceRerenderMarkdownDiagrams();
   }
 
   private refreshRenderedDiagrams(repatchMermaid: boolean): void {
     this.refreshTheme();
     if (repatchMermaid) {
-      // Re-apply Mermaid config so future renders use the new theme.
       void this.refreshMermaidPatch();
     }
     themeAllVisibleSvgs(this.cachedTheme, this.settings);
     this.themeContainersWithin(document.body);
+  }
+
+  private schedulePostRenderTheming(): void {
+    [100, 400, 1000].forEach((delay) => {
+      const timer = window.setTimeout(() => {
+        this.themeRefreshTimers = this.themeRefreshTimers.filter(
+          (value) => value !== timer,
+        );
+        this.refreshTheme();
+        themeAllVisibleSvgs(this.cachedTheme, this.settings);
+        this.themeContainersWithin(document.body);
+      }, delay);
+      this.themeRefreshTimers.push(timer);
+    });
+  }
+
+  /** Re-run Mermaid on every open note so diagrams pick up new themeVariables. */
+  private async forceRerenderMarkdownDiagrams(): Promise<void> {
+    await this.refreshMermaidPatch();
+    this.refreshTheme();
+    this.fingerprintAtLastFullRender = themeFingerprint(this.cachedTheme);
+    this.refreshOpenMarkdownViews();
+    themeAllVisibleSvgs(this.cachedTheme, this.settings);
+    this.schedulePostRenderTheming();
+  }
+
+  private async attemptThemeChangeRerender(): Promise<boolean> {
+    this.refreshTheme();
+    const fingerprint = themeFingerprint(this.cachedTheme);
+    if (fingerprint === this.fingerprintAtLastFullRender) return false;
+
+    await this.forceRerenderMarkdownDiagrams();
+    return true;
   }
 
   private clearScheduledThemeRefresh(): void {
@@ -146,18 +201,25 @@ export default class SlickMermaidPlugin extends Plugin {
   private scheduleThemeRefresh(): void {
     this.clearScheduledThemeRefresh();
 
-    this.refreshRenderedDiagrams(true);
-    this.themeRefreshFrame = window.requestAnimationFrame(() => {
-      this.themeRefreshFrame = undefined;
-      this.refreshRenderedDiagrams(false);
-    });
+    void this.attemptThemeChangeRerender().then((rerendered) => {
+      if (rerendered) return;
 
-    [50, 150, 400, 1000].forEach((delay, index) => {
-      const timer = window.setTimeout(() => {
-        this.themeRefreshTimers = this.themeRefreshTimers.filter((value) => value !== timer);
-        this.refreshRenderedDiagrams(index === 3);
-      }, delay);
-      this.themeRefreshTimers.push(timer);
+      // Obsidian may apply CSS variables slightly after css-change fires.
+      [100, 250, 500].forEach((delay) => {
+        const timer = window.setTimeout(() => {
+          this.themeRefreshTimers = this.themeRefreshTimers.filter(
+            (value) => value !== timer,
+          );
+          void this.attemptThemeChangeRerender();
+        }, delay);
+        this.themeRefreshTimers.push(timer);
+      });
+
+      // Unrelated css-change — still re-theme whatever is on screen.
+      this.themeRefreshFrame = window.requestAnimationFrame(() => {
+        this.themeRefreshFrame = undefined;
+        this.refreshRenderedDiagrams(false);
+      });
     });
   }
 
@@ -179,11 +241,26 @@ export default class SlickMermaidPlugin extends Plugin {
     unpatch();
   }
 
+  private refreshOpenMarkdownViews(): void {
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      const view = leaf.view;
+      if (!(view instanceof MarkdownView)) return;
+
+      if (view.getMode() === 'preview') {
+        view.previewMode.rerender(true);
+        return;
+      }
+
+      // Live Preview: re-run code block processors after plugin load.
+      view.setViewData(view.getViewData(), false);
+    });
+  }
+
   private themeContainersWithin(root: ParentNode): void {
     root
       .querySelectorAll<HTMLElement>(MERMAID_HOST_SELECTORS)
       .forEach((host) => {
-        const svg = host.querySelector<SVGSVGElement>("svg");
+        const svg = host.querySelector<SVGSVGElement>('svg');
         if (svg) applyTheme(svg, this.cachedTheme, this.settings);
         mountFullscreenButton(
           this.app,
