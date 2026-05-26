@@ -11,7 +11,6 @@ import type { GitGraphLaneStyle, SlickMermaidSettings } from './settings';
 import {
   type ChartPaletteParams,
   type ChartPaletteRole,
-  hueSeedFromFill,
   paletteColorAtIndex,
   resolvePaletteCoef,
 } from './chart-palette';
@@ -660,23 +659,11 @@ const themeText = (svg: SVGSVGElement, theme: MermaidTheme): void => {
 };
 
 /**
- * First `hsl(` hue inside `.commit0{…}` — Mermaid's lane baseline (often repeated for N=1,2).
- */
-const captureGitGraphHueSeed = (styleCss: string): number | undefined => {
-  const block = /\.commit0\s*\{([^}]*)\}/i.exec(styleCss);
-  if (!block?.[1]) return undefined;
-  const hsl = /\bhsl\(\s*(-?[\d.]+)\s*,/i.exec(block[1]);
-  if (!hsl?.[1]) return undefined;
-  const h = Number.parseFloat(hsl[1]);
-  return Number.isFinite(h) ? h : undefined;
-};
-
-/**
  * `#<svgId> .commitN`/`.arrowN`/`.labelN` rules often share one hue.
  * With `themeVariables`, Mermaid may emit resolved `hsl(H,S,L%)` (not `0%`) on first paint, so we
  * must rewrite every `hsl()` in these rules.
  * Chromatic mode: hues from `hueSeed + n × step`; monotone: theme-anchored hue with
- * low saturation and a wider lightness ladder. Idempotent thanks to `data-slick-git-hue-seed`.
+ * low saturation and a wider lightness ladder. `hueSeed` is always the note palette hue.
  */
 const GIT_GRAPH_BRANCH_RULE =
   /(#\w+\s+)?\.(commit|arrow|label)(\d+)\s*\{([^}]*)\}/gi;
@@ -783,10 +770,10 @@ const themeGitGraphContrastText = (
 
   svg
     .querySelectorAll<SVGTextElement>(
-      '.branchLabel text, [class*="branch-label"] text',
+      '.branchLabel text, [class*="branch-label"] text, .branch-label text',
     )
     .forEach((el) => {
-      setContrastTextFill(el, theme.nodeFill, theme);
+      setThemeTextFill(el, theme.textColor);
     });
 };
 
@@ -841,24 +828,9 @@ const buildChartPaletteParams = (
   role,
 });
 
-const ensureChartHueSeed = (
-  svg: SVGSVGElement,
-  capture: () => number | undefined,
-  fallback: number,
-): number => {
-  if (svg.hasAttribute(CHART_HUE_SEED_ATTR)) {
-    const stored = Number.parseFloat(
-      svg.getAttribute(CHART_HUE_SEED_ATTR) ?? '',
-    );
-    if (Number.isFinite(stored)) return stored;
-  }
-  const seed = capture() ?? fallback;
-  svg.setAttribute(CHART_HUE_SEED_ATTR, String(seed));
-  return seed;
-};
-
 const themePieChartColors = (
   svg: SVGSVGElement,
+  theme: MermaidTheme,
   params: ChartPaletteParams,
 ): void => {
   svg
@@ -866,6 +838,7 @@ const themePieChartColors = (
     .forEach((path, index) => {
       const color = paletteColorAtIndex(index, params);
       setSvgFill(path, color);
+      setSvgStroke(path, theme.nodeStroke, '1');
       if (isSvgElement(path)) {
         path.setCssProps({ opacity: '1' });
       }
@@ -923,23 +896,9 @@ const themeIndexedChartColors = (
   const role = svg.getAttribute('aria-roledescription');
   if (role !== 'pie' && role !== 'journey') return;
 
-  const hueSeed = settings.chartPaletteUseCustomBaseColor
-    ? monotoneHueDegrees
-    : ensureChartHueSeed(
-        svg,
-        () => {
-          const firstSlice =
-            svg.querySelector<SVGPathElement>('path.pieCircle');
-          if (firstSlice) {
-            return hueSeedFromFill(firstSlice.getAttribute('fill'));
-          }
-          const firstSection = svg.querySelector<SVGRectElement>(
-            'rect.journey-section',
-          );
-          return hueSeedFromFill(firstSection?.getAttribute('fill'));
-        },
-        monotoneHueDegrees,
-      );
+  // Anchor pie/journey lanes to the note palette — never Mermaid's first-paint hue.
+  const hueSeed = monotoneHueDegrees;
+  svg.setAttribute(CHART_HUE_SEED_ATTR, String(hueSeed));
 
   const params = buildChartPaletteParams(
     theme,
@@ -950,7 +909,7 @@ const themeIndexedChartColors = (
     role === 'pie' || role === 'journey' ? 'area' : 'geometry',
   );
 
-  if (role === 'pie') themePieChartColors(svg, params);
+  if (role === 'pie') themePieChartColors(svg, theme, params);
   if (role === 'journey') themeJourneyChartColors(svg, params);
 };
 
@@ -1057,6 +1016,9 @@ ${svgScope} .branch-label text {
 `
     : '';
   const isSequence = svg.getAttribute('aria-roledescription') === 'sequence';
+  const isStateDiagram =
+    svg.getAttribute('aria-roledescription') === 'stateDiagram';
+  const isPie = svg.getAttribute('aria-roledescription') === 'pie';
   const isClassDiagram = svg.getAttribute('aria-roledescription') === 'class';
   const isErDiagram = svg.getAttribute('aria-roledescription') === 'er';
   const erOverrideBlock = isErDiagram
@@ -1135,6 +1097,43 @@ ${svgScope} text.loopText,
 ${svgScope} text.noteText {
   fill: ${theme.textColor} !important;
 }
+${svgScope} text.actor > tspan {
+  fill: ${theme.textColor} !important;
+}
+`
+    : '';
+  const stateOverrideBlock = isStateDiagram
+    ? `
+${svgScope} g.stateGroup rect,
+${svgScope} .statediagram-cluster rect,
+${svgScope} .node rect,
+${svgScope} .node polygon {
+  fill: ${theme.nodeFill} !important;
+  stroke: ${theme.nodeStroke} !important;
+}
+${svgScope} .transition,
+${svgScope} .note-edge,
+${svgScope} g.stateGroup line {
+  stroke: ${theme.edgeStroke} !important;
+}
+${svgScope} .stateLabel text,
+${svgScope} .nodeLabel,
+${svgScope} .statediagramTitleText {
+  fill: ${theme.textColor} !important;
+}
+`
+    : '';
+  const pieOverrideBlock = isPie
+    ? `
+${svgScope} path.pieCircle {
+  stroke: ${theme.nodeStroke} !important;
+  opacity: 1 !important;
+}
+${svgScope} .pieTitleText,
+${svgScope} .slice,
+${svgScope} .legend text {
+  fill: ${theme.textColor} !important;
+}
 `
     : '';
   const styleNodes = svg.querySelectorAll('style');
@@ -1155,6 +1154,11 @@ ${svgScope} text.noteText {
       .replace(/#333(?![0-9a-f])/gi, theme.textColor)
       .replace(/#552222/gi, theme.edgeStroke)
       .replace(/#a0a9b9/gi, theme.edgeStroke)
+      .replace(/#dadada/gi, theme.textColor)
+      .replace(/#b3b3b3/gi, theme.edgeStroke)
+      .replace(/fill:\s*lightgrey\b/gi, `fill:${theme.textColor}`)
+      .replace(/color:\s*lightgrey\b/gi, `color:${theme.textColor}`)
+      .replace(/stroke:\s*black\b/gi, `stroke:${theme.nodeStroke}`)
       .replace(/stroke:\s*gray\b/gi, `stroke:${theme.edgeStroke}`)
       .replace(
         /\.relationshipLabelBox\s*\{[^}]*\}/gi,
@@ -1184,21 +1188,10 @@ ${svgScope} text.noteText {
           `.commit-highlight-inner{stroke:${theme.nodeFill};fill:${theme.nodeFill}}`,
         );
 
-      let hueSeed: number;
-      if (settings.chartPaletteUseCustomBaseColor) {
-        hueSeed = paletteBaseHue;
-      } else if (!svg.hasAttribute(GIT_GRAPH_HUE_SEED_ATTR)) {
-        const seed = paletteChanged
-          ? paletteBaseHue
-          : (captureGitGraphHueSeed(original) ?? paletteBaseHue);
-        svg.setAttribute(GIT_GRAPH_HUE_SEED_ATTR, String(seed));
-        hueSeed = seed;
-      } else {
-        const hueSeedRaw = Number.parseFloat(
-          svg.getAttribute(GIT_GRAPH_HUE_SEED_ATTR) ?? '221',
-        );
-        hueSeed = Number.isFinite(hueSeedRaw) ? hueSeedRaw : paletteBaseHue;
-      }
+      // Always anchor git lanes to the note palette hue — Mermaid's first-paint
+      // commit hue is often warm/yellow and must not become the stored seed.
+      const hueSeed = paletteBaseHue;
+      svg.setAttribute(GIT_GRAPH_HUE_SEED_ATTR, String(hueSeed));
       replaced = remapGitGraphBranchPalette(
         replaced,
         theme,
@@ -1214,9 +1207,17 @@ ${svgScope} text.noteText {
     // Remaining hsl(..., 0%) (and non–git-graph fallbacks).
     replaced = replaced.replace(
       /hsl\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)%\s*,\s*0%\s*\)/gi,
-      (_m, hue: string, sat: string) =>
-        `hsl(${hue}, ${sat}%, ${gitGraphLightness}%)`,
+      (_m, _hue: string, sat: string) =>
+        `hsl(${isGitGraph ? paletteBaseHue : _hue}, ${sat}%, ${gitGraphLightness}%)`,
     );
+
+    // Mermaid's built-in base hue (~218°) drifts warm vs Obsidian note surfaces.
+    if (!isGitGraph) {
+      replaced = replaced.replace(
+        /hsl\(\s*218(?:\.\d+)?/gi,
+        `hsl(${paletteBaseHue}`,
+      );
+    }
 
     if (settings.neutralizeAuthorStyles) {
       replaced = replaced
@@ -1266,7 +1267,7 @@ ${svgScope} foreignObject * {
   fill: ${theme.textColor} !important;
   color: ${theme.textColor} !important;
 }
-${gitGraphOverrideBlock}${erOverrideBlock}${classMarkerOverrideBlock}${sequenceOverrideBlock}
+${gitGraphOverrideBlock}${erOverrideBlock}${classMarkerOverrideBlock}${sequenceOverrideBlock}${stateOverrideBlock}${pieOverrideBlock}
 `;
   });
 };
@@ -1285,7 +1286,11 @@ export const applyTheme = (
   settings: SlickMermaidSettings,
 ): SVGSVGElement => {
   const contextualTheme = resolveDiagramTheme(theme, settings, svg);
-  const paletteBaseHue = resolveChartPaletteBaseHue(contextualTheme, settings);
+  const paletteBaseHue = resolveChartPaletteBaseHue(
+    contextualTheme,
+    settings,
+    svg,
+  );
   const fingerprint = themeFingerprint(contextualTheme);
   const priorFingerprint = svg.getAttribute(THEME_FINGERPRINT_ATTR);
   const paletteChanged = Boolean(

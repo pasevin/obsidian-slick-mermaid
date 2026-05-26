@@ -216,6 +216,19 @@ const hslLightnessFromRgb = (c: RgbColor): number => {
   return ((max + min) / 2) * 100;
 };
 
+/** HSL "S" (0–100) from sRGB — used to match note surface chroma in tints. */
+const hslSaturationFromRgb = (c: RgbColor): number => {
+  const r = c.r / 255;
+  const g = c.g / 255;
+  const b = c.b / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  if (delta < 1e-4) return 0;
+  const l = (max + min) / 2;
+  return (delta / (1 - Math.abs(2 * l - 1))) * 100;
+};
+
 /** sRGB hue (0°–360°, never negative); null when Δ is negligible (neutral gray). */
 const hueDegreesFromRgb = (c: RgbColor): number | null => {
   const r = c.r / 255;
@@ -279,37 +292,43 @@ const readComputedSurfaceColor = (cssVarName: string): string | null => {
   return bg;
 };
 
-/** Hue from Obsidian surface tokens — border first (most tint), then fills. */
+/** Skip warm/yellow accent hues when anchoring tints to the note surface. */
+const acceptSurfaceHue = (raw: string | null | undefined): number | null => {
+  if (!raw?.trim()) return null;
+  const h = parseHueFromCssVar(raw);
+  if (h === null || isMuddyMonotoneHue(h)) return null;
+  return h;
+};
+
+/** Hue from the note canvas / primary surfaces — not Mermaid defaults or accents. */
 export function readThemeBackgroundHueDegrees(
   theme?: MermaidTheme,
 ): number | null {
+  if (theme) {
+    for (const css of [theme.canvas, theme.clusterFill, theme.nodeFill]) {
+      const h = acceptSurfaceHue(css);
+      if (h !== null) return h;
+    }
+  }
+
   const cs = getComputedStyle(document.body);
   const cssVars = [
-    '--background-modifier-border',
-    '--background-secondary',
     '--background-primary',
+    '--background-secondary',
+    '--background-modifier-border',
     '--background-modifier-hover',
   ] as const;
 
   for (const name of cssVars) {
     const computed = readComputedSurfaceColor(name);
-    const fromComputed = computed ? parseHueFromCssVar(computed) : null;
-    if (fromComputed !== null) return fromComputed;
-
-    const fromRaw = parseHueFromCssVar(cs.getPropertyValue(name));
-    if (fromRaw !== null) return fromRaw;
+    const h =
+      acceptSurfaceHue(computed) ?? acceptSurfaceHue(cs.getPropertyValue(name));
+    if (h !== null) return h;
   }
 
   if (theme) {
-    for (const css of [
-      theme.nodeStroke,
-      theme.nodeFill,
-      theme.canvas,
-      theme.clusterFill,
-    ]) {
-      const h = parseHueFromCssVar(css);
-      if (h !== null) return h;
-    }
+    const h = acceptSurfaceHue(theme.nodeStroke);
+    if (h !== null) return h;
   }
 
   return null;
@@ -336,15 +355,20 @@ export interface ChartPaletteBaseColorOptions {
   chartPaletteBaseColor: string;
 }
 
-/** Hue anchor for indexed charts — custom picker wins over theme background. */
+/** Hue anchor for indexed charts — custom picker, then visible note surface, then theme. */
 export function resolveChartPaletteBaseHue(
   theme: MermaidTheme,
   options: ChartPaletteBaseColorOptions,
+  root?: Element,
 ): number {
   if (options.chartPaletteUseCustomBaseColor) {
     const customHue = parseHueFromCssVar(options.chartPaletteBaseColor);
     if (customHue !== null) return customHue;
     return 218;
+  }
+  if (root) {
+    const surfaceHue = acceptSurfaceHue(visibleBackgroundFor(root));
+    if (surfaceHue !== null) return surfaceHue;
   }
   return gitGraphMonotoneHueDegrees(theme);
 }
@@ -370,12 +394,20 @@ export function applyChartPaletteTintToTheme(
   theme: MermaidTheme,
   hueDegrees: number,
   contrastPercent: number,
+  surfaceRgb?: RgbColor | null,
 ): MermaidTheme {
   const light = isLightCanvas(theme);
   const factor = Math.min(1.5, Math.max(0.5, contrastPercent / 100));
-  const fillSat = light
+  let fillSat = light
     ? Math.min(22, 10 + 8 * factor)
     : Math.min(16, 5 + 6 * factor);
+  if (surfaceRgb) {
+    const surfaceSat = hslSaturationFromRgb(surfaceRgb);
+    if (surfaceSat > 4) {
+      const cap = light ? 22 : 18;
+      fillSat = Math.max(fillSat, Math.min(cap, surfaceSat * 0.95));
+    }
+  }
   const clusterSat = fillSat * 0.85;
   const strokeSat = Math.min(light ? 26 : 18, fillSat * 1.15);
 
@@ -409,8 +441,16 @@ export function resolveDiagramTheme(
     : baseTheme;
   if (!options.chartPaletteTintSurfaces) return theme;
 
-  const hue = resolveChartPaletteBaseHue(theme, options);
-  return applyChartPaletteTintToTheme(theme, hue, options.surfaceContrast);
+  const hue = resolveChartPaletteBaseHue(theme, options, root);
+  const surfaceRgb = root
+    ? (parseCssColor(visibleBackgroundFor(root) ?? '') ?? null)
+    : null;
+  return applyChartPaletteTintToTheme(
+    theme,
+    hue,
+    options.surfaceContrast,
+    surfaceRgb,
+  );
 }
 
 export function readTheme(): MermaidTheme {
