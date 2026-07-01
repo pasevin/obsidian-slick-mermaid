@@ -1,6 +1,6 @@
 {
   "name": "slick-mermaid",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Minimal, theme-aware Mermaid diagrams with a larger pan / zoom viewer for Obsidian.",
   "main": "main.js",
   "scripts": {
