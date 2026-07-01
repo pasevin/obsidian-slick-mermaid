@@ -333,10 +333,10 @@ const setErAttributeCellRadius = (
 };
 
 const ensureSvgDefs = (svg: SVGSVGElement): SVGDefsElement => {
-  let defs = svg.querySelector('defs');
-  if (defs.instanceOf(SVGDefsElement)) return defs;
+  const existing = svg.querySelector('defs');
+  if (existing && existing.instanceOf(SVGDefsElement)) return existing;
 
-  defs = activeDocument.createElementNS(SVG_NS, 'defs');
+  const defs = activeDocument.createElementNS(SVG_NS, 'defs');
   svg.insertBefore(defs, svg.firstChild);
   return defs;
 };
@@ -361,8 +361,9 @@ const applyErEntityClipPaths = (
   svg
     .querySelectorAll<SVGRectElement>('rect.er.entityBox')
     .forEach((entityBox) => {
-      const group = entityBox.parentElement;
-      if (!group.instanceOf(SVGGElement)) return;
+      const parent = entityBox.parentElement;
+      if (!parent || !parent.instanceOf(SVGGElement)) return;
+      const group = parent;
 
       if (!settings.nodeRadiusEnabled) {
         removeErEntityClip(svg, group);
