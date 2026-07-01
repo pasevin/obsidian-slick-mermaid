@@ -52,6 +52,7 @@ class FullscreenSvgModal extends Modal {
   private readonly theme: MermaidTheme;
   private readonly settings: SlickMermaidSettings;
   private cleanupPanZoom?: () => void;
+  private zoomFn: ((factor: number) => void) | null = null;
 
   constructor(
     app: App,
@@ -76,7 +77,7 @@ class FullscreenSvgModal extends Modal {
     });
     header.createDiv({
       cls: "slick-mermaid-fs-hint",
-      text: "Drag to pan | Wheel to zoom | Double-click to fit | Esc to close",
+      text: "Drag to pan | Wheel or +/− to zoom | Double-click to fit | Esc to close",
     });
 
     const stage = this.contentEl.createDiv({ cls: "slick-mermaid-fs-stage" });
@@ -96,6 +97,11 @@ class FullscreenSvgModal extends Modal {
     stage.appendChild(clone);
     applyTheme(clone, this.theme, this.settings);
     this.cleanupPanZoom = this.schedulePanZoomSetup(stage, clone, size);
+
+    this.scope.register([], "+", () => { this.zoomFn?.(1.2); return false; });
+    this.scope.register([], "=", () => { this.zoomFn?.(1.2); return false; });
+    this.scope.register([], "-", () => { this.zoomFn?.(1 / 1.2); return false; });
+    this.scope.register([], "_", () => { this.zoomFn?.(1 / 1.2); return false; });
   }
 
   onClose(): void {
@@ -219,6 +225,19 @@ class FullscreenSvgModal extends Modal {
       centerDiagram();
     };
 
+    const zoomToCenter = (factor: number): void => {
+      const cx = stage.clientWidth / 2;
+      const cy = stage.clientHeight / 2;
+      const diagramX = (cx - state.x) / state.scale;
+      const diagramY = (cy - state.y) / state.scale;
+      state.scale = clamp(state.scale * factor, MIN_SCALE, MAX_SCALE);
+      state.x = cx - diagramX * state.scale;
+      state.y = cy - diagramY * state.scale;
+      applyTransform(svg, state);
+    };
+
+    this.zoomFn = zoomToCenter;
+
     stage.addEventListener("pointerdown", onPointerDown);
     stage.addEventListener("pointermove", onPointerMove);
     stage.addEventListener("pointerup", stopPan);
@@ -227,6 +246,7 @@ class FullscreenSvgModal extends Modal {
     stage.addEventListener("dblclick", onDblClick);
 
     return () => {
+      this.zoomFn = null;
       stage.removeEventListener("pointerdown", onPointerDown);
       stage.removeEventListener("pointermove", onPointerMove);
       stage.removeEventListener("pointerup", stopPan);
