@@ -50,9 +50,9 @@ const readComputedCssColor = (
   cssVarName: string,
   property: CssColorProperty,
 ): string | null => {
-  const probe = document.createElement('span');
+  const probe = activeDocument.createElement('span');
   probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;${property}:var(${cssVarName})`;
-  document.body.appendChild(probe);
+  activeDocument.body.appendChild(probe);
   const value = getComputedStyle(probe)[computedStyleProperty(property)];
   probe.remove();
   if (!value || value === 'transparent' || value === 'rgba(0, 0, 0, 0)') {
@@ -233,7 +233,7 @@ const visibleBackgroundFor = (root: Element): string | null => {
   }
 
   const bodyColor = parseCssColor(
-    getComputedStyle(document.body).backgroundColor,
+    getComputedStyle(activeDocument.body).backgroundColor,
   );
   return bodyColor && bodyColor.a > 0 ? toRgbString(bodyColor) : null;
 };
@@ -344,7 +344,7 @@ export function readThemeBackgroundHueDegrees(
     }
   }
 
-  const cs = getComputedStyle(document.body);
+  const cs = getComputedStyle(activeDocument.body);
   const cssVars = [
     '--background-primary',
     '--background-secondary',

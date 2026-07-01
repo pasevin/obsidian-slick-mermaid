@@ -154,7 +154,7 @@ export const patchMermaid = (
     applyThemedConfig();
   };
 
-  mermaid.initialize = merged as MermaidLike['initialize'];
+  mermaid.initialize = merged;
   mermaid.render = ((id, source, container) =>
     originalRender(
       id,
@@ -163,7 +163,7 @@ export const patchMermaid = (
         normalizeOptionsFromSettings(getSettings()),
       ),
       container,
-    )) as MermaidLike['render'];
+    ));
 
   // Force an immediate re-init so any future renders pick up our theme.
   applyThemedConfig();

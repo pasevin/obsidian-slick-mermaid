@@ -90,8 +90,8 @@ class FullscreenSvgModal extends Modal {
     clone.setCssProps({
       width: `${size.width}px`,
       height: `${size.height}px`,
-      "max-width": "none",
-      "max-height": "none",
+      maxWidth: "none",
+      maxHeight: "none",
     });
 
     stage.appendChild(clone);

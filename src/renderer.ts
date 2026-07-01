@@ -32,7 +32,7 @@ const makeRenderId = (): string => {
 const parseSvg = (svgText: string): SVGSVGElement | null => {
   const document = new DOMParser().parseFromString(svgText.trim(), 'text/html');
   const svg = document.querySelector('svg');
-  return svg instanceof SVGSVGElement ? svg : null;
+  return svg?.instanceOf(SVGSVGElement) ? svg : null;
 };
 
 export const renderMermaidBlock = async (
@@ -49,7 +49,7 @@ export const renderMermaidBlock = async (
   }
 
   const host = el.createDiv({ cls: 'mermaid slick-mermaid-rendered' });
-  const renderHost = document.body.createDiv({
+  const renderHost = activeDocument.body.createDiv({
     cls: 'slick-mermaid-measure-host',
   });
 

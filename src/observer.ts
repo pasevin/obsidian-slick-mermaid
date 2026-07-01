@@ -3,7 +3,7 @@ import { MermaidTheme } from "./theme";
 import type { SlickMermaidSettings } from "./settings";
 
 const isMermaidSvg = (el: Element): el is SVGSVGElement => {
-  if (!(el instanceof SVGSVGElement)) return false;
+  if (!el.instanceOf(SVGSVGElement)) return false;
   if (!el.hasAttribute("aria-roledescription")) return false;
   return Boolean(el.closest(".mermaid, .mermaid-preview"));
 };
@@ -35,7 +35,7 @@ export const observeSvgs = (
   };
 
   const themeNode = (node: Node): void => {
-    if (!(node instanceof Element)) return;
+    if (!node.instanceOf(Element)) return;
     if (isMermaidSvg(node)) {
       themeOne(node);
       return;
@@ -53,7 +53,7 @@ export const observeSvgs = (
     }
   });
 
-  observer.observe(document.body, {
+  observer.observe(activeDocument.body, {
     childList: true,
     subtree: true,
   });

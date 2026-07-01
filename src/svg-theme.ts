@@ -134,7 +134,7 @@ const LABEL_CONTAINER_RADIUS_SELECTORS = [
 ].join(',');
 
 const isSvgElement = (el: Element): el is SVGElement =>
-  el instanceof SVGElement;
+  el.instanceOf(SVGElement);
 
 const clearInlineStyle = (el: Element): void => {
   el.removeAttribute('style');
@@ -174,7 +174,7 @@ const setSvgStroke = (el: Element, color: string, width?: string): void => {
   el.setCssProps({ stroke: color });
   el.setAttribute('stroke', color);
   if (width !== undefined) {
-    el.setCssProps({ 'stroke-width': width });
+    el.setCssProps({ strokeWidth: width });
     el.setAttribute('stroke-width', width);
   }
 };
@@ -267,7 +267,7 @@ const resolveLabelContainerRect = (
   }
 
   const first = paths[0];
-  if (first instanceof SVGPathElement) {
+  if (first.instanceOf(SVGPathElement)) {
     const bbox = first.getBBox();
     if (bbox.width > 0 && bbox.height > 0) {
       return { x: bbox.x, y: bbox.y, w: bbox.width, h: bbox.height };
@@ -317,7 +317,7 @@ const setErAttributeCellRadius = (
   svg
     .querySelectorAll<SVGElement>(ER_ATTRIBUTE_CELL_SELECTORS)
     .forEach((el) => {
-      if (!(el instanceof SVGRectElement)) return;
+      if (!el.instanceOf(SVGRectElement)) return;
 
       rememberOriginalRadius(el);
 
@@ -334,9 +334,9 @@ const setErAttributeCellRadius = (
 
 const ensureSvgDefs = (svg: SVGSVGElement): SVGDefsElement => {
   let defs = svg.querySelector('defs');
-  if (defs instanceof SVGDefsElement) return defs;
+  if (defs.instanceOf(SVGDefsElement)) return defs;
 
-  defs = document.createElementNS(SVG_NS, 'defs');
+  defs = activeDocument.createElementNS(SVG_NS, 'defs');
   svg.insertBefore(defs, svg.firstChild);
   return defs;
 };
@@ -362,7 +362,7 @@ const applyErEntityClipPaths = (
     .querySelectorAll<SVGRectElement>('rect.er.entityBox')
     .forEach((entityBox) => {
       const group = entityBox.parentElement;
-      if (!(group instanceof SVGGElement)) return;
+      if (!group.instanceOf(SVGGElement)) return;
 
       if (!settings.nodeRadiusEnabled) {
         removeErEntityClip(svg, group);
@@ -389,9 +389,9 @@ const applyErEntityClipPaths = (
 
       let clipPath = defs.querySelector<SVGClipPathElement>(`#${clipId}`);
       if (!clipPath) {
-        clipPath = document.createElementNS(SVG_NS, 'clipPath');
+        clipPath = activeDocument.createElementNS(SVG_NS, 'clipPath');
         clipPath.id = clipId;
-        clipPath.appendChild(document.createElementNS(SVG_NS, 'rect'));
+        clipPath.appendChild(activeDocument.createElementNS(SVG_NS, 'rect'));
         defs.appendChild(clipPath);
       }
 
@@ -415,7 +415,7 @@ const setContainerRadius = (
   settings: SlickMermaidSettings,
 ): void => {
   svg.querySelectorAll<SVGElement>(RECT_RADIUS_SELECTORS).forEach((el) => {
-    if (!(el instanceof SVGRectElement)) return;
+    if (!el.instanceOf(SVGRectElement)) return;
 
     rememberOriginalRadius(el);
 
@@ -476,7 +476,7 @@ const themeErTables = (
     if (isSvgElement(el)) {
       el.setCssProps({ opacity: '1' });
       const corner = settings.edgeLabelCornerRadius;
-      if (corner > 0 && el instanceof SVGRectElement) {
+      if (corner > 0 && el.instanceOf(SVGRectElement)) {
         const radius = Math.min(corner, 6);
         el.setAttribute('rx', String(radius));
         el.setAttribute('ry', String(radius));
@@ -646,7 +646,7 @@ const themeEdgeLabels = (
   svg.querySelectorAll<HTMLElement>(EDGE_LABEL_HTML_SELECTORS).forEach((el) => {
     el.setCssProps({
       color: theme.textColor,
-      'background-color': theme.edgeLabelBg,
+      backgroundColor: theme.edgeLabelBg,
     });
   });
 
@@ -655,12 +655,12 @@ const themeEdgeLabels = (
     .forEach((el) => {
       el.setCssProps({
         display: 'flex',
-        'align-items': 'center',
-        'justify-content': 'center',
+        alignItems: 'center',
+        justifyContent: 'center',
         width: '100%',
         height: '100%',
-        'border-radius': borderRadiusCss,
-        'box-sizing': 'border-box',
+        borderRadius: borderRadiusCss,
+        boxSizing: 'border-box',
       });
     });
 };
@@ -675,7 +675,7 @@ const themeText = (svg: SVGSVGElement, theme: MermaidTheme): void => {
     el.setCssProps({
       color: theme.textColor,
       background: 'transparent',
-      'background-color': 'transparent',
+      backgroundColor: 'transparent',
     });
   });
 };
@@ -759,7 +759,7 @@ const themeGitGraphLabelBackgrounds = (
       setSvgFill(el, theme.edgeLabelBg);
       if (isSvgElement(el)) {
         el.setCssProps({ opacity: '0.5' });
-        if (corner > 0 && el instanceof SVGRectElement) {
+        if (corner > 0 && el.instanceOf(SVGRectElement)) {
           const radius = Math.min(corner, 6);
           el.setAttribute('rx', String(radius));
           el.setAttribute('ry', String(radius));
@@ -772,7 +772,7 @@ const themeGitGraphLabelBackgrounds = (
     setSvgStroke(el, theme.nodeStroke, '1');
     if (isSvgElement(el)) {
       el.setCssProps({ opacity: '1' });
-      if (corner > 0 && el instanceof SVGRectElement) {
+      if (corner > 0 && el.instanceOf(SVGRectElement)) {
         const radius = Math.min(corner, 6);
         el.setAttribute('rx', String(radius));
         el.setAttribute('ry', String(radius));
@@ -891,7 +891,7 @@ const recolorIndexedClassElements = (
     if (!Number.isFinite(index)) return;
     const color = paletteColorAtIndex(index, params);
     setSvgFill(el, color);
-    if (el instanceof SVGRectElement || el instanceof SVGCircleElement) {
+    if (el.instanceOf(SVGRectElement) || el.instanceOf(SVGCircleElement)) {
       setSvgStroke(el, color);
     }
   });
@@ -1351,7 +1351,7 @@ export const themeAllVisibleSvgs = (
   theme: MermaidTheme,
   settings: SlickMermaidSettings,
 ): void => {
-  document
+  activeDocument
     .querySelectorAll<SVGSVGElement>('.mermaid svg, .mermaid-preview svg')
     .forEach((svg) => applyTheme(svg, theme, settings));
 };

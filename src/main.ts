@@ -87,12 +87,12 @@ export default class SlickMermaidPlugin extends Plugin {
 
     this.app.workspace.onLayoutReady(() => {
       this.refreshOpenMarkdownViews();
-      this.themeContainersWithin(document.body);
+      this.themeContainersWithin(activeDocument.body);
       window.setTimeout(() => {
         this.refreshOpenMarkdownViews();
-        this.themeContainersWithin(document.body);
+        this.themeContainersWithin(activeDocument.body);
       }, 250);
-      window.setTimeout(() => this.themeContainersWithin(document.body), 1000);
+      window.setTimeout(() => this.themeContainersWithin(activeDocument.body), 1000);
     });
   }
 
@@ -101,10 +101,10 @@ export default class SlickMermaidPlugin extends Plugin {
     this.clearScheduledThemeRefresh();
     this.unpatchMermaid?.();
     this.observer?.disconnect();
-    document
+    activeDocument
       .querySelectorAll('.slick-mermaid-fs-btn')
       .forEach((el) => el.remove());
-    document.querySelectorAll('.slick-mermaid-host').forEach((el) => {
+    activeDocument.querySelectorAll('.slick-mermaid-host').forEach((el) => {
       el.removeClass('slick-mermaid-host');
       el.removeAttribute('data-slick-fs');
       el.removeAttribute('data-slick-fs-dblclick');
@@ -160,7 +160,7 @@ export default class SlickMermaidPlugin extends Plugin {
       void this.refreshMermaidPatch();
     }
     themeAllVisibleSvgs(this.cachedTheme, this.settings);
-    this.themeContainersWithin(document.body);
+    this.themeContainersWithin(activeDocument.body);
   }
 
   private schedulePostRenderTheming(): void {
@@ -171,7 +171,7 @@ export default class SlickMermaidPlugin extends Plugin {
         );
         this.refreshTheme();
         themeAllVisibleSvgs(this.cachedTheme, this.settings);
-        this.themeContainersWithin(document.body);
+        this.themeContainersWithin(activeDocument.body);
       }, delay);
       this.themeRefreshTimers.push(timer);
     });
